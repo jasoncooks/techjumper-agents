@@ -94,7 +94,12 @@ export function ConversationsPanel({ tenantId }: { tenantId: string }) {
     );
   }
 
-  const messages: ThreadMessage[] = (detail?.messages ?? []).map((message) => ({
+  const rawMessages = detail?.messages ?? [];
+  // The original form email is shown as a quoted intro, so skip the stored lead copy of it.
+  const formCopyId = detail?.formEmail
+    ? rawMessages.find((message) => message.sender === "lead" && message.body.startsWith("[Form]"))?.id
+    : undefined;
+  const messages: ThreadMessage[] = rawMessages.filter((message) => message.id !== formCopyId).map((message) => ({
     id: message.id,
     sender: message.sender,
     direction: message.direction,
