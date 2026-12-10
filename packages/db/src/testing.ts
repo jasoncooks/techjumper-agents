@@ -29,6 +29,9 @@ export async function closeTestDb(): Promise<void> {
 }
 
 const TABLES = [
+  "inbound_emails",
+  "email_connections",
+  "calendar_connections",
   "rate_limit_buckets",
   "jobs",
   "pending_owner_changes",

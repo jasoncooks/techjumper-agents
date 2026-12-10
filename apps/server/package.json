@@ -16,6 +16,8 @@
     "@tj/messaging": "workspace:*",
     "@tj/queue": "workspace:*",
     "@tj/registry": "workspace:*",
+    "@tj/connectors": "workspace:*",
+    "@tj/agent-instant-reply": "workspace:*",
     "drizzle-orm": "^0.38.4",
     "express": "^4.21.2",
     "pg": "^8.13.1",

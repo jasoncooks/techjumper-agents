@@ -12,6 +12,7 @@
     "@tj/agent-qualify": "workspace:*",
     "@tj/agent-booking": "workspace:*",
     "@tj/agent-follow-up": "workspace:*",
-    "@tj/agent-estimate-recovery": "workspace:*"
+    "@tj/agent-estimate-recovery": "workspace:*",
+    "@tj/agent-instant-reply": "workspace:*"
   }
 }

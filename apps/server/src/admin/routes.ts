@@ -1,11 +1,15 @@
 import express, { type Router } from "express";
 import { sql } from "drizzle-orm";
-import { getNicheTemplate, tenantConfigSchema } from "@tj/core";
+import { getNicheTemplate, renderInstantReplySummaryLine, tenantConfigSchema } from "@tj/core";
 import { bookings, conversations, eventLogs, jobs, phoneNumbers, tenantRepo } from "@tj/db";
 import { listAgents } from "@tj/registry";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { createAdminToken, passwordMatches, requireAdmin } from "./auth.js";
 import { runSimulation } from "../simulator.js";
+import { createConnectLink } from "../connect/tokens.js";
+import { ensureForwardingConnection } from "../instant-reply/email-ingest.js";
+import { countInstantReply } from "../instant-reply/summary.js";
+import { enqueueSend } from "../engine/send.js";
 import type { ServerDeps } from "../engine/types.js";
 
 function manifestView(agentId: string) {
@@ -180,6 +184,9 @@ export function adminRouter(deps: ServerDeps): Router {
       ...(settings === undefined ? {} : { settings }),
       ...(typeof req.body?.promptVersion === "string" ? { promptVersion: req.body.promptVersion } : {}),
     });
+    if (agentId === "instant-reply" && enabled) {
+      await ensureForwardingConnection(repo, tenant, deps.env.INBOUND_EMAIL_DOMAIN);
+    }
     await repo.addAudit("admin", "agent.update", before, row);
     res.json(row);
   });
@@ -275,6 +282,139 @@ export function adminRouter(deps: ServerDeps): Router {
       .where(and(eq(bookings.tenantId, conversation.tenantId), eq(bookings.conversationId, conversation.id)))
       .orderBy(desc(bookings.createdAt));
     res.json({ conversation, contact, messages: messageRows, booking: bookingRows[0] ?? null });
+  });
+
+  router.get("/tenant/:id/connections", async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    await ensureForwardingConnection(repo, tenant, deps.env.INBOUND_EMAIL_DOMAIN);
+    const [emailRows, calendarRows] = await Promise.all([repo.listEmailConnections(), repo.listCalendarConnections()]);
+    const forwarding = emailRows.find((row) => row.provider === "forwarding");
+    res.json({
+      email: emailRows.map((row) => ({
+        id: row.id,
+        provider: row.provider,
+        status: row.status,
+        accountEmail: row.accountEmail,
+        inboundAddress: row.inboundAddress,
+        scopes: row.scopes,
+        lastSyncAt: row.lastSyncAt,
+        lastError: row.lastError,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      })),
+      calendar: calendarRows.map((row) => ({
+        id: row.id,
+        provider: row.provider,
+        status: row.status,
+        accountEmail: row.accountEmail,
+        scopes: row.scopes,
+        settings: row.settings,
+        lastSyncAt: row.lastSyncAt,
+        lastError: row.lastError,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      })),
+      forwardingAddress: forwarding?.inboundAddress ?? null,
+    });
+  });
+
+  router.post("/tenant/:id/connections/:kind/:provider/disconnect", async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    const kind = req.params.kind;
+    const provider = req.params.provider ?? "";
+    if (kind === "email") {
+      const connection = (await repo.listEmailConnections()).find((row) => row.provider === provider);
+      if (!connection) {
+        res.status(404).json({ error: "connection not found" });
+        return;
+      }
+      const updated = await repo.updateEmailConnection(connection.id, {
+        status: "disconnected",
+        encryptedCredentials: null,
+        lastError: null,
+      });
+      res.json(updated);
+      return;
+    }
+    if (kind === "calendar") {
+      const connection = (await repo.listCalendarConnections()).find((row) => row.provider === provider);
+      if (!connection) {
+        res.status(404).json({ error: "connection not found" });
+        return;
+      }
+      const updated = await repo.updateCalendarConnection(connection.id, {
+        status: "disconnected",
+        encryptedCredentials: null,
+        lastError: null,
+      });
+      res.json(updated);
+      return;
+    }
+    res.status(400).json({ error: "kind must be email or calendar" });
+  });
+
+  router.get("/tenant/:id/instant-reply/summary", async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    const to = typeof req.query.to === "string" ? new Date(req.query.to) : new Date();
+    const from = typeof req.query.from === "string" ? new Date(req.query.from) : new Date(to.getTime() - 7 * 24 * 60 * 60 * 1000);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      res.status(400).json({ error: "from and to must be dates" });
+      return;
+    }
+    const counts = await countInstantReply(deps.db, tenant.id, from, to);
+    res.json({ from, to, counts, line: renderInstantReplySummaryLine(counts) });
+  });
+
+  router.post("/tenant/:id/connect-link", async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    const link = createConnectLink(deps.env, tenant);
+    res.json(link);
+  });
+
+  router.post("/tenant/:id/connect-link/send", async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    if (tenant.ownerMobiles.length === 0) {
+      res.status(400).json({ error: "tenant has no owner mobiles" });
+      return;
+    }
+    const link = createConnectLink(deps.env, tenant);
+    for (const mobile of tenant.ownerMobiles) {
+      await enqueueSend(deps, {
+        tenantId: tenant.id,
+        to: mobile,
+        body: `Connect your email so we can answer web leads in seconds: ${link.url}`,
+        kind: "owner",
+        recordMessage: false,
+        sender: "system",
+        idempotencyKey: `connect-link:${tenant.id}:${link.expiresAt.getTime()}:${mobile}`,
+      });
+    }
+    res.json({ sent: true, url: link.url, expiresAt: link.expiresAt });
   });
 
   router.get("/events", async (req, res) => {

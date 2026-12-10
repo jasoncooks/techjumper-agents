@@ -8,8 +8,9 @@ import {
   type OwnerPatch,
   type TenantConfig,
 } from "@tj/core";
-import { tenantRepo, type ConversationRow, type TenantRow } from "@tj/db";
+import { tenantRepo, type ContactRow, type ConversationRow, type TenantRow } from "@tj/db";
 import { enqueueSend } from "./send.js";
+import { ensureConnectors } from "../connectors/runtime.js";
 import { loadConfig, normalizePhone } from "./common.js";
 import type { ServerDeps } from "./types.js";
 
@@ -122,6 +123,47 @@ function latestTakeoverConversation(conversations: ConversationRow[]): Conversat
   return conversations.find((conversation) => conversation.ownerTakeover) ?? null;
 }
 
+async function sendOwnerEmailReply(
+  deps: ServerDeps,
+  tenant: TenantRow,
+  contact: ContactRow,
+  conversation: ConversationRow | null,
+  message: string,
+): Promise<boolean> {
+  const repo = tenantRepo(deps.db, tenant.id);
+  const connections = await repo.listEmailConnections();
+  const connection = connections.find((row) => row.status === "connected" && row.provider !== "forwarding");
+  if (!connection || !contact.email) return false;
+  const source = await ensureConnectors(deps).emailSource(connection);
+  if (!source.capabilities.send || !source.sendReply) return false;
+  const text = `${message}\n\n${tenant.businessName}`;
+  try {
+    await source.sendReply({
+      to: contact.email,
+      subject: `Message from ${tenant.businessName}`,
+      text,
+    });
+  } catch (error) {
+    await repo.logEvent("error", "owner_email_reply_failed", "owner email reply failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+  if (conversation) {
+    await repo.addMessage({
+      conversationId: conversation.id,
+      direction: "outbound",
+      sender: "owner",
+      body: text,
+      status: "sent",
+    });
+  }
+  await repo.logEvent("info", "owner_email_reply_sent", `owner replied by email to ${contact.email}`, {
+    conversationId: conversation?.id ?? null,
+  });
+  return true;
+}
+
 async function handleTakeOver(
   deps: ServerDeps,
   tenant: TenantRow,
@@ -135,8 +177,15 @@ async function handleTakeOver(
   const phoneMatch = body.match(/(\+?\d[\d\s().-]{8,}\d)/);
   let target: ConversationRow | null = null;
 
+  const emailMatch = body.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
   if (phoneMatch?.[1]) {
     const contact = await repo.findContactByPhone(normalizePhone(phoneMatch[1]));
+    if (contact) {
+      const active = await repo.listActiveConversations(25);
+      target = active.find((conversation) => conversation.contactId === contact.id) ?? null;
+    }
+  } else if (emailMatch?.[0]) {
+    const contact = await repo.findContactByEmail(emailMatch[0]);
     if (contact) {
       const active = await repo.listActiveConversations(25);
       target = active.find((conversation) => conversation.contactId === contact.id) ?? null;
@@ -189,34 +238,51 @@ async function handleReply(deps: ServerDeps, tenant: TenantRow, ownerPhone: stri
   if (!message) return false;
 
   const repo = tenantRepo(deps.db, tenant.id);
-  let contactId: string | null = null;
-  let phone: string | null = null;
+  let contact: ContactRow | null = null;
 
   if (targetToken.toLowerCase() === "last") {
     const [conversation] = await repo.listActiveConversations(1);
-    if (conversation) {
-      contactId = conversation.contactId;
-      const contact = await repo.getContact(conversation.contactId);
-      phone = contact?.phone ?? null;
-    }
+    if (conversation) contact = await repo.getContact(conversation.contactId);
+  } else if (targetToken.includes("@")) {
+    contact = await repo.findContactByEmail(targetToken);
   } else {
-    const normalized = normalizePhone(targetToken);
-    const contact = await repo.findContactByPhone(normalized);
-    if (contact) {
-      contactId = contact.id;
-      phone = contact.phone;
-    }
+    contact = await repo.findContactByPhone(normalizePhone(targetToken));
   }
 
-  if (!contactId || !phone) {
-    await replyToOwner(deps, tenant, ownerPhone, "I could not find that lead number.");
+  if (!contact) {
+    await replyToOwner(deps, tenant, ownerPhone, "I could not find that lead.");
     return true;
   }
 
-  const conversation = await repo.getOrCreateConversation(contactId, { status: "active" });
+  const existing = await repo.getLatestConversationForContact(contact.id);
+  const conversation =
+    existing ??
+    (await repo.getOrCreateConversation(contact.id, {
+      status: "active",
+      channel: contact.phone ? "sms" : "email",
+      source: "form",
+    }));
+
+  if (targetToken.includes("@") || (!contact.phone && contact.email)) {
+    const sent = await sendOwnerEmailReply(deps, tenant, contact, conversation, message);
+    if (sent) {
+      await replyToOwner(deps, tenant, ownerPhone, `Sent to ${contact.email}.`);
+      return true;
+    }
+    if (!contact.phone) {
+      await replyToOwner(deps, tenant, ownerPhone, "That lead has no phone number and the email connection cannot send.");
+      return true;
+    }
+  }
+
+  if (!contact.phone) {
+    await replyToOwner(deps, tenant, ownerPhone, "That lead has no phone number.");
+    return true;
+  }
+
   await enqueueSend(deps, {
     tenantId: tenant.id,
-    to: phone,
+    to: contact.phone,
     body: message,
     conversationId: conversation.id,
     kind: "lead",
@@ -224,7 +290,7 @@ async function handleReply(deps: ServerDeps, tenant: TenantRow, ownerPhone: stri
     sender: "owner",
     recordMessage: true,
   });
-  await replyToOwner(deps, tenant, ownerPhone, `Sent to ${phone}.`);
+  await replyToOwner(deps, tenant, ownerPhone, `Sent to ${contact.phone}.`);
   return true;
 }
 

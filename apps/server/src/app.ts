@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import express, { type Express } from "express";
 import { adminRouter } from "./admin/routes.js";
+import { connectRouter } from "./connect/routes.js";
+import { inboundEmailRouter } from "./webhooks/inbound-email.js";
 import { twilioWebhookRouter } from "./webhooks/twilio.js";
 import type { ServerDeps } from "./engine/types.js";
 
@@ -28,6 +30,8 @@ export function createApp(deps: ServerDeps): Express {
   app.get("/api/health", health);
 
   app.use("/twilio", twilioWebhookRouter(deps));
+  app.use("/inbound/email", inboundEmailRouter(deps));
+  app.use(connectRouter(deps));
   app.use("/api/admin", adminRouter(deps));
 
   const dist = adminDist();

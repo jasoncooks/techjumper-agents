@@ -29,6 +29,12 @@ export const consentTypeEnum = pgEnum("consent_type", ["first_contact", "opt_out
 export const auditActorEnum = pgEnum("audit_actor", ["admin", "owner_sms", "system"]);
 export const pendingChangeStatusEnum = pgEnum("pending_change_status", ["pending", "applied", "rejected", "expired"]);
 export const jobStatusEnum = pgEnum("job_status", ["queued", "running", "done", "failed", "dead"]);
+export const emailProviderEnum = pgEnum("email_provider", ["gmail", "outlook", "yahoo", "aol", "zoho", "icloud", "forwarding"]);
+export const calendarProviderEnum = pgEnum("calendar_provider", ["google", "outlook", "calendly"]);
+export const connectionStatusEnum = pgEnum("connection_status", ["connected", "disconnected", "error", "pending"]);
+export const inboundEmailStatusEnum = pgEnum("inbound_email_status", ["new", "processed", "ignored", "error", "duplicate"]);
+export const conversationChannelEnum = pgEnum("conversation_channel", ["sms", "email"]);
+export const conversationSourceEnum = pgEnum("conversation_source", ["missed_call", "sms", "form", "email"]);
 
 export const tenants = pgTable("tenants", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -39,6 +45,7 @@ export const tenants = pgTable("tenants", {
   timezone: text("timezone").notNull().default("America/New_York"),
   plan: text("plan").notNull().default("starter"),
   ownerMobiles: text("owner_mobiles").array().notNull().default(sql`'{}'::text[]`),
+  connectLinkVersion: integer("connect_link_version").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -92,7 +99,8 @@ export const contacts = pgTable(
     tenantId: uuid("tenant_id")
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
-    phone: text("phone").notNull(),
+    phone: text("phone"),
+    email: text("email"),
     name: text("name"),
     optedOut: boolean("opted_out").notNull().default(false),
     optedOutAt: timestamp("opted_out_at", { withTimezone: true }),
@@ -101,6 +109,7 @@ export const contacts = pgTable(
   },
   (table) => [
     unique("contacts_tenant_phone_unique").on(table.tenantId, table.phone),
+    unique("contacts_tenant_email_unique").on(table.tenantId, table.email),
     index("contacts_tenant_idx").on(table.tenantId),
   ],
 );
@@ -116,6 +125,8 @@ export const conversations = pgTable(
       .notNull()
       .references(() => contacts.id, { onDelete: "cascade" }),
     status: conversationStatusEnum("status").notNull().default("active"),
+    channel: conversationChannelEnum("channel").notNull().default("sms"),
+    source: conversationSourceEnum("source"),
     currentAgent: text("current_agent"),
     fields: jsonb("fields").$type<LeadFields>().notNull().default(sql`'{}'::jsonb`),
     ownerTakeover: boolean("owner_takeover").notNull().default(false),
@@ -326,6 +337,89 @@ export const rateLimitBuckets = pgTable(
   ],
 );
 
+export const emailConnections = pgTable(
+  "email_connections",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    provider: emailProviderEnum("provider").notNull(),
+    status: connectionStatusEnum("status").notNull().default("pending"),
+    accountEmail: text("account_email"),
+    inboundAddress: text("inbound_address").unique(),
+    encryptedCredentials: text("encrypted_credentials"),
+    scopes: text("scopes").array().notNull().default(sql`'{}'::text[]`),
+    syncState: jsonb("sync_state").notNull().default(sql`'{}'::jsonb`),
+    lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("email_connections_tenant_provider_unique").on(table.tenantId, table.provider),
+    index("email_connections_tenant_idx").on(table.tenantId),
+  ],
+);
+
+export const calendarConnections = pgTable(
+  "calendar_connections",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    provider: calendarProviderEnum("provider").notNull(),
+    status: connectionStatusEnum("status").notNull().default("pending"),
+    accountEmail: text("account_email"),
+    encryptedCredentials: text("encrypted_credentials"),
+    scopes: text("scopes").array().notNull().default(sql`'{}'::text[]`),
+    settings: jsonb("settings").notNull().default(sql`'{}'::jsonb`),
+    lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("calendar_connections_tenant_provider_unique").on(table.tenantId, table.provider),
+    index("calendar_connections_tenant_idx").on(table.tenantId),
+  ],
+);
+
+export const inboundEmails = pgTable(
+  "inbound_emails",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    connectionId: uuid("connection_id").references(() => emailConnections.id, { onDelete: "set null" }),
+    provider: emailProviderEnum("provider").notNull(),
+    externalId: text("external_id").notNull(),
+    contentHash: text("content_hash").notNull(),
+    threadId: text("thread_id"),
+    fromEmail: text("from_email").notNull(),
+    fromName: text("from_name"),
+    replyTo: text("reply_to"),
+    subject: text("subject").notNull().default(""),
+    bodyText: text("body_text").notNull().default(""),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
+    bucket: text("bucket"),
+    securityFlag: boolean("security_flag").notNull().default(false),
+    extracted: jsonb("extracted").notNull().default(sql`'{}'::jsonb`),
+    conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    status: inboundEmailStatusEnum("status").notNull().default("new"),
+    reason: text("reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("inbound_emails_tenant_provider_external_unique").on(table.tenantId, table.provider, table.externalId),
+    unique("inbound_emails_tenant_content_hash_unique").on(table.tenantId, table.contentHash),
+    index("inbound_emails_tenant_idx").on(table.tenantId),
+    index("inbound_emails_conversation_idx").on(table.conversationId),
+  ],
+);
+
 export const schema = {
   tenants,
   tenantConfig,
@@ -343,6 +437,9 @@ export const schema = {
   pendingOwnerChanges,
   jobs,
   rateLimitBuckets,
+  emailConnections,
+  calendarConnections,
+  inboundEmails,
 };
 
 export type Database = import("drizzle-orm/node-postgres").NodePgDatabase<typeof schema>;

@@ -4,6 +4,7 @@ import { MockTransport } from "@tj/messaging";
 import { getTestDb, truncateAll, createTestTenant, type TestTenantOptions } from "@tj/db/testing";
 import { loadEnv } from "../env.js";
 import { createJobHandlers } from "../engine/handlers.js";
+import { DefaultConnectorRuntime } from "../connectors/runtime.js";
 import type { ServerDeps } from "../engine/types.js";
 
 export interface SetupServerTestOptions {
@@ -28,13 +29,15 @@ export async function setupServerTest(now?: () => Date, options: SetupServerTest
   });
   const transport = new MockTransport();
   const router = new InferenceRouter({ providers: options.providers ?? [new MockProvider()] });
-  const deps: ServerDeps = { env, db, transport, router, ...(now ? { now } : {}) };
+  const connectors = new DefaultConnectorRuntime(env);
+  const deps: ServerDeps = { env, db, transport, router, connectors, ...(now ? { now } : {}) };
   const drainJobs = () => drain(db, { handlers: createJobHandlers(deps), workerId: "test-worker" });
   return {
     db,
     deps,
     transport,
     router,
+    connectors,
     drain: drainJobs,
     tenant: (options: TestTenantOptions = {}) => createTestTenant(db, options),
   };

@@ -4,6 +4,7 @@ import { qualifyAgent } from "@tj/agent-qualify";
 import { bookingAgent } from "@tj/agent-booking";
 import { followUpAgent } from "@tj/agent-follow-up";
 import { estimateRecoveryAgent } from "@tj/agent-estimate-recovery";
+import { instantReplyAgent } from "@tj/agent-instant-reply";
 
 const agents: AgentDefinition[] = [
   intakeAgent,
@@ -11,6 +12,7 @@ const agents: AgentDefinition[] = [
   bookingAgent,
   followUpAgent,
   estimateRecoveryAgent,
+  instantReplyAgent,
 ];
 
 const byId = new Map<string, AgentDefinition>(agents.map((agent) => [agent.manifest.id, agent]));
