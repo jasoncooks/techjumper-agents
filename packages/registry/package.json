@@ -1,0 +1,17 @@
+{
+  "name": "@tj/registry",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@tj/core": "workspace:*",
+    "@tj/agent-intake": "workspace:*",
+    "@tj/agent-qualify": "workspace:*",
+    "@tj/agent-booking": "workspace:*",
+    "@tj/agent-follow-up": "workspace:*",
+    "@tj/agent-estimate-recovery": "workspace:*"
+  }
+}

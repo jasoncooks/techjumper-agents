@@ -1,0 +1,30 @@
+{
+  "name": "techjumper-agents",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.6",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "if [ -d apps/admin ]; then pnpm --filter @tj/admin build; fi && esbuild apps/server/src/index.ts --bundle --platform=node --format=esm --target=node24 --packages=external --alias:@tj/core=./packages/core/src/index.ts --alias:@tj/db=./packages/db/src/index.ts --alias:@tj/inference=./packages/inference/src/index.ts --alias:@tj/messaging=./packages/messaging/src/index.ts --alias:@tj/queue=./packages/queue/src/index.ts --alias:@tj/registry=./packages/registry/src/index.ts --alias:@tj/agent-intake=./agents/intake/src/index.ts --alias:@tj/agent-qualify=./agents/qualify/src/index.ts --alias:@tj/agent-booking=./agents/booking/src/index.ts --alias:@tj/agent-follow-up=./agents/follow-up/src/index.ts --alias:@tj/agent-estimate-recovery=./agents/estimate-recovery/src/index.ts --outfile=apps/server/dist/index.js",
+    "start": "node apps/server/dist/index.js",
+    "dev": "if [ -d apps/admin ]; then pnpm --filter @tj/admin dev & fi; tsx watch apps/server/src/index.ts",
+    "db:generate": "pnpm --filter @tj/db db:generate",
+    "db:migrate": "tsx packages/db/src/migrate-cli.ts",
+    "db:seed": "tsx packages/db/src/seed.ts",
+    "test": "tsx --test --test-concurrency=1 $(find packages agents apps -name '*.test.ts' -not -path '*/node_modules/*')",
+    "typecheck": "tsc --noEmit",
+    "simulate": "tsx apps/server/src/simulate.ts"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.11.10",
+    "drizzle-kit": "^0.30.6",
+    "esbuild": "^0.24.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
