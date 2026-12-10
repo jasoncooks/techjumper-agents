@@ -11,7 +11,7 @@ import { MockTransport, TwilioTransport, type SmsTransport } from "@tj/messaging
 import type { Env } from "./env.js";
 
 export function buildProviders(env: Env): ModelProvider[] {
-  if (env.INFERENCE_MODE === "mock") {
+  if (env.INFERENCE_MODE === "mock" || env.NODE_ENV === "test") {
     return [new MockProvider()];
   }
 

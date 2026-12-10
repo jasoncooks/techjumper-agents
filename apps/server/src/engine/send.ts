@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
-import { isInQuietHours, nextQuietHoursEnd } from "@tj/core";
+import { isInQuietHours, nextQuietHoursEnd, normalizeSmsText } from "@tj/core";
 import { phoneNumbers, tenantRepo, type TenantRow } from "@tj/db";
 import { enqueue, type JobRow, checkAndConsumeRateLimit } from "@tj/queue";
 import { loadConfig, normalizePhone } from "./common.js";
@@ -111,10 +111,27 @@ export async function handleSendSms(deps: ServerDeps, job: JobRow): Promise<void
     .limit(1);
   if (!number) throw new Error(`tenant ${tenant.slug} has no main phone number`);
 
+  const normalizedBody = normalizeSmsText(payload.body);
+  if (!normalizedBody) {
+    await repo.logEvent("warn", "send_empty_body", `skipped outbound sms to ${payload.to} after normalization`, {
+      kind: payload.kind,
+    });
+    return;
+  }
+  const maxChars = 320;
+  const body =
+    normalizedBody.length > maxChars ? `${normalizedBody.slice(0, maxChars - 3)}...` : normalizedBody;
+  if (body !== normalizedBody) {
+    await repo.logEvent("warn", "send_truncated", `truncated outbound sms to ${payload.to} to fit ${maxChars} characters`, {
+      kind: payload.kind,
+      originalLength: normalizedBody.length,
+    });
+  }
+
   const result = await deps.transport.send({
     from: number.e164,
     to: normalizePhone(payload.to),
-    body: payload.body,
+    body,
     statusCallback: `${deps.env.PUBLIC_BASE_URL.replace(/\/$/, "")}/twilio/status`,
   });
 
@@ -123,7 +140,7 @@ export async function handleSendSms(deps: ServerDeps, job: JobRow): Promise<void
       conversationId: payload.conversationId,
       direction: "outbound",
       sender: payload.sender ?? (payload.kind === "owner" ? "owner" : "agent"),
-      body: payload.body,
+      body,
       twilioSid: result.sid,
       status: "sent",
       agentId: payload.agentId ?? null,

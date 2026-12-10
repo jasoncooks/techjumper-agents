@@ -32,7 +32,7 @@ test("Twilio SMS webhook stores the inbound message and the worker replies", asy
     const body = new URLSearchParams({
       To: "+16175550101",
       From: "+16175550123",
-      Body: "Hi, my outlet is sparking",
+      Body: "Hi, two outlets stopped working",
       MessageSid: "SM_test_webhook_1",
     });
     const response = await fetch(`http://127.0.0.1:${address.port}/twilio/sms`, {

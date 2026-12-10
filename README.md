@@ -188,7 +188,7 @@ PORT=3100 ADMIN_PASSWORD=dev pnpm start
 
 `pnpm build` builds the admin app with Vite into `apps/admin/dist`, then bundles `apps/server/src/index.ts` with esbuild to `apps/server/dist/index.js`. `pnpm start` runs that bundle, applies migrations when `MIGRATE_ON_START=true`, serves the admin app at `/admin` with an SPA fallback to `index.html`, exposes the API, and starts the worker unless `RUN_WORKER=false`.
 
-The simulator uses the real engine, queue, and database with the mock transport and the inference router, which is mock unless a real Subconscious key is configured. It runs a fake missed call, qualifies a lead, books the appointment, changes owner settings with a text command, and confirms it. It exits non-zero unless the conversation ends in status `booked` with a booking row. Set `SIM_OUT=simulator-transcript.txt` to also write the transcript to a file.
+The simulator uses the real engine, queue, and database with the mock transport and the active inference router, and prints whether inference is mock or which real providers are active. At the start it deletes the simulated callers' prior tenant-scoped contacts, conversations, messages, bookings, and consent rows so each run starts fresh. Scenario 1 misses a call, qualifies a lead, books the appointment, and changes owner settings with a text command. Scenario 2 texts an emergency from a different caller and must end in `handoff` with an owner alert. The process exits non-zero unless scenario 1 ends in status `booked` with a booking row and scenario 2 ends in `handoff`. Run it with `INFERENCE_MODE=mock pnpm simulate` when you do not want real provider calls. Set `SIM_OUT=simulator-transcript.txt` to write both transcripts to a file.
 
 ## Deploy on Replit
 

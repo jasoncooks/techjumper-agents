@@ -26,7 +26,7 @@ test("missed call runs intake, qualify, and booking to a booked conversation wit
   assert.match(opening?.body ?? "", /Reply STOP to opt out/);
 
   for (const body of [
-    "Hi, my outlet in the kitchen is sparking",
+    "Hi, two outlets in my kitchen stopped working",
     "I'm Dana, 123 Dorchester St, South Boston",
     "it's pretty urgent, today if possible",
     "tomorrow at 9am works",

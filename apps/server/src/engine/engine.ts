@@ -1,6 +1,9 @@
 import { z } from "zod";
 import {
   DEFAULT_PIPELINE,
+  claimsEscalation,
+  detectKeywords,
+  emergencyKeywords,
   getNicheTemplate,
   isHelpKeyword,
   isOptInKeyword,
@@ -13,7 +16,7 @@ import {
   type LeadFields,
   type TenantConfig,
 } from "@tj/core";
-import { tenantRepo, type ContactRow, type ConversationRow, type TenantRow } from "@tj/db";
+import { tenantRepo, type ContactRow, type ConversationRow, type MessageRow, type TenantRow } from "@tj/db";
 import { getAgent } from "@tj/registry";
 import type { JobRow } from "@tj/queue";
 import { loadConfig, mergeSettings, tenantIdentity, conversationView, contactView, isOwnerNumber } from "./common.js";
@@ -39,8 +42,20 @@ const missedCallPayloadSchema = z.object({
   kind: z.string().optional(),
 });
 
+const LEAD_FALLBACK = "Thanks, the owner will text you back shortly.";
+
 function truncate(value: string, max = 300): string {
   return value.length <= max ? value : `${value.slice(0, max - 3)}...`;
+}
+
+function threadSummary(messages: MessageRow[]): string {
+  return messages
+    .slice(-6)
+    .map((message) => {
+      const sender = message.direction === "inbound" ? "Lead" : message.sender === "owner" ? "Owner" : "Assistant";
+      return `${sender}: ${message.body}`;
+    })
+    .join(" | ");
 }
 
 async function enabledAgentId(
@@ -79,15 +94,15 @@ async function safeRunAgent(
   try {
     result = await runOnce();
   } catch (error) {
-    ctx.log("error", "agent_failed", `agent ${agentId} failed: ${error instanceof Error ? error.message : String(error)}`, { agentId });
+    ctx.log("warn", "agent_inference_failed", `agent ${agentId} failed: ${error instanceof Error ? error.message : String(error)}`, { agentId });
     try {
       result = await runOnce();
     } catch (second) {
-      ctx.log("error", "agent_failed", `agent ${agentId} failed after retry: ${second instanceof Error ? second.message : String(second)}`, {
+      ctx.log("warn", "agent_inference_failed", `agent ${agentId} failed after retry: ${second instanceof Error ? second.message : String(second)}`, {
         agentId,
       });
       return {
-        reply: "Thanks for the details. The owner will follow up with you shortly.",
+        reply: LEAD_FALLBACK,
         status: "handoff",
         nextAgent: null,
         ownerAlert: "lead",
@@ -95,21 +110,42 @@ async function safeRunAgent(
     }
   }
 
+  const isEscalationAllowed = (candidate: AgentResult): boolean =>
+    candidate.status === "handoff" || Boolean(candidate.ownerAlert);
+
   if (result.reply) {
     const check = validateOutbound(result.reply, { bookingUrl: config.booking.url });
-    if (check.ok) return result;
-    ctx.log("warn", "guardrail_rejected", `agent ${agentId} reply failed guardrails: ${check.reason ?? "unknown"}`, {
-      agentId,
-      reply: result.reply,
-    });
+    const escalationClaim = claimsEscalation(result.reply);
+    if (check.ok && (!escalationClaim || isEscalationAllowed(result))) return result;
+    ctx.log(
+      "warn",
+      "guardrail_rejected",
+      `agent ${agentId} reply failed guardrails: ${check.ok ? "claimed escalation not performed" : check.reason ?? "unknown"}`,
+      { agentId, reply: result.reply },
+    );
     try {
       const retry = await runOnce();
-      if (!retry.reply || validateOutbound(retry.reply, { bookingUrl: config.booking.url }).ok) return retry;
-    } catch {
-      // Fall through to handoff below.
+      if (retry.reply) {
+        const retryCheck = validateOutbound(retry.reply, { bookingUrl: config.booking.url });
+        const retryEscalationClaim = claimsEscalation(retry.reply);
+        if (retryCheck.ok && (!retryEscalationClaim || isEscalationAllowed(retry))) return retry;
+      }
+      ctx.log(
+        "warn",
+        "guardrail_failed_after_retry",
+        `agent ${agentId} reply still failed guardrails after retry; handing off to owner`,
+        { agentId },
+      );
+    } catch (error) {
+      ctx.log(
+        "warn",
+        "guardrail_retry_failed",
+        `agent ${agentId} retry failed: ${error instanceof Error ? error.message : String(error)}; handing off to owner`,
+        { agentId },
+      );
     }
     return {
-      reply: "Thanks. The owner will follow up with you shortly.",
+      reply: LEAD_FALLBACK,
       status: "handoff",
       nextAgent: null,
       fields: result.fields,
@@ -118,6 +154,59 @@ async function safeRunAgent(
   }
 
   return result;
+}
+
+async function handleEmergency(
+  deps: ServerDeps,
+  tenant: TenantRow,
+  config: TenantConfig,
+  repo: ReturnType<typeof tenantRepo>,
+  conversation: ConversationRow,
+  contact: ContactRow,
+  body: string,
+  at: Date,
+): Promise<boolean> {
+  const keyword = detectKeywords(body, emergencyKeywords(config));
+  if (!keyword) return false;
+
+  const fields = mergeLeadFields(conversation.fields as LeadFields, {
+    urgency: "emergency",
+    ownerAlerted: true,
+    emergencyKeyword: keyword,
+  });
+  await repo.updateConversation(conversation.id, {
+    fields,
+    status: "handoff",
+    currentAgent: null,
+    lastMessageAt: at,
+  });
+
+  const template = getNicheTemplate(config.niche);
+  await enqueueSend(deps, {
+    tenantId: tenant.id,
+    to: contact.phone,
+    body: template.emergencyMessage,
+    conversationId: conversation.id,
+    kind: "lead",
+    leadInitiated: true,
+    sender: "system",
+    recordMessage: true,
+  });
+
+  const messages = await repo.getMessages(conversation.id, 50);
+  const thread = threadSummary(messages);
+  await sendOwnerAlert(
+    deps,
+    tenant,
+    truncate(`[URGENT] Possible emergency (${keyword}) for ${contact.phone}. Thread: ${thread}`),
+    { idempotencyKey: `emergency-alert:${conversation.id}:${messages.at(-1)?.id ?? Date.now()}` },
+  );
+
+  await repo.logEvent("warn", "emergency_handoff", `emergency keyword detected: ${keyword}`, {
+    contactPhone: contact.phone,
+    keyword,
+  });
+  return true;
 }
 
 async function runConversationAgent(
@@ -131,7 +220,9 @@ async function runConversationAgent(
 ): Promise<void> {
   const agentId = await enabledAgentId(repo, config, conversation.currentAgent);
   if (!agentId) {
-    await repo.logEvent("warn", "no_agent_enabled", "no enabled agent available for this conversation");
+    await repo.logEvent("warn", "agent_disabled", "no enabled agent available for this conversation; inbound message was not answered", {
+      reason: "agent_disabled",
+    });
     return;
   }
 
@@ -176,7 +267,7 @@ async function runConversationAgent(
     log: (level, type, message, data) => repo.logEvent(level, type, message, data),
   };
 
-  const result = await safeRunAgent(deps, agentId, ctx, config);
+  let result = await safeRunAgent(deps, agentId, ctx, config);
   const currentFields = conversation.fields as LeadFields;
   const fields = result.fields ? mergeLeadFields(currentFields, result.fields) : currentFields;
   let status = result.status ?? conversation.status;
@@ -188,6 +279,39 @@ async function runConversationAgent(
   if (result.booking) {
     status = result.status ?? "booked";
     nextAgent = result.nextAgent ?? null;
+  }
+
+  if (!result.reply) {
+    if (status === "active") {
+      await repo.logEvent(
+        "warn",
+        "agent_no_reply",
+        `agent ${agentId} produced no reply for inbound ${inbound.kind}; handing off with fallback`,
+        { agentId, reason: "agent_no_reply" },
+      );
+      status = "handoff";
+      nextAgent = null;
+      result = {
+        ...result,
+        reply: LEAD_FALLBACK,
+        status: "handoff",
+        ownerAlert: result.ownerAlert ?? "lead",
+      };
+    } else if (status === "handoff") {
+      await repo.logEvent("warn", "handoff_without_reply", `agent ${agentId} handed off without a reply; sending fallback`, {
+        agentId,
+        reason: "handoff",
+      });
+      result = { ...result, reply: LEAD_FALLBACK };
+    } else if (status === "booked") {
+      await repo.logEvent("warn", "booking_without_reply", `agent ${agentId} booked without a reply; sending confirmation`, {
+        agentId,
+      });
+      result = {
+        ...result,
+        reply: `You are booked for ${result.booking?.slotText ?? fields.preferredTime ?? "your visit"}. The owner will confirm shortly. Reply STOP to opt out.`,
+      };
+    }
   }
 
   await repo.updateConversation(conversation.id, {
@@ -214,7 +338,7 @@ async function runConversationAgent(
   if (config.handoff.notifyOwner) {
     if (result.ownerAlert === "lead") {
       const alert = truncate(
-        `[Lead ${contact.phone}] ${fields.name ?? "No name"} needs ${fields.need ?? "service"}. ${fields.address ?? "Address pending"}. Urgency: ${fields.urgency ?? "unknown"}.`,
+        `[Lead ${contact.phone}] ${fields.name ?? "No name"} needs ${fields.need ?? "service"}. ${fields.address ?? "Address pending"}.${fields.urgency ? ` Urgency: ${fields.urgency}.` : ""}`,
       );
       await sendOwnerAlert(deps, tenant, alert, { idempotencyKey: `lead-alert:${conversation.id}` });
     }
@@ -337,7 +461,9 @@ async function handleInbound(
         recordMessage: true,
       });
     } else {
-      await repo.logEvent("info", "opt_out_suppressed", `suppressed inbound handling for opted-out contact ${contact.phone}`);
+      await repo.logEvent("warn", "inbound_suppressed", `suppressed inbound handling for opted-out contact ${contact.phone}`, {
+        reason: "opted_out",
+      });
     }
     return;
   }
@@ -363,7 +489,16 @@ async function handleInbound(
     return;
   }
 
+  if (await handleEmergency(deps, tenant, config, repo, conversation, contact, body, now)) return;
+
   if (conversation.ownerTakeover || conversation.status === "handoff") {
+    const reason = conversation.ownerTakeover ? "owner_takeover" : "handoff";
+    await repo.logEvent(
+      "warn",
+      "inbound_relayed_to_owner",
+      `conversation is in ${reason}; relayed lead message to owner instead of running an agent`,
+      { reason, messageId: payload.messageId },
+    );
     await sendOwnerAlert(deps, tenant, truncate(`[Lead ${contact.phone}]: ${body}`), {
       idempotencyKey: `relay:${payload.messageId ?? conversation.id}`,
     });
@@ -394,8 +529,20 @@ async function handleMissedCall(
     await repo.logEvent("error", "contact_missing", "missed call job contact was not found");
     return;
   }
-  if (contact.optedOut) return;
+  if (contact.optedOut) {
+    await repo.logEvent("warn", "missed_call_suppressed", `suppressed missed call for opted-out contact ${contact.phone}`, {
+      reason: "opted_out",
+    });
+    return;
+  }
   if (conversation.ownerTakeover || conversation.status === "handoff") {
+    const reason = conversation.ownerTakeover ? "owner_takeover" : "handoff";
+    await repo.logEvent(
+      "warn",
+      "missed_call_relayed_to_owner",
+      `conversation is in ${reason}; relayed missed call to owner instead of running an agent`,
+      { reason, callSid: payload.callSid },
+    );
     await sendOwnerAlert(deps, tenant, truncate(`[Lead ${contact.phone}]: missed call`), {
       idempotencyKey: `missed-relay:${payload.callSid ?? conversation.id}`,
     });

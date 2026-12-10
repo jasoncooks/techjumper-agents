@@ -44,6 +44,14 @@ export function detectKeywords(body: string, keywords: string[]): string | null 
   return null;
 }
 
+export function emergencyKeywords(config: TenantConfig): string[] {
+  const template = getNicheTemplate(config.niche);
+  const keywords = [...template.emergencyKeywords, ...config.handoff.emergencyKeywords]
+    .map((keyword) => keyword.trim())
+    .filter(Boolean);
+  return [...new Set(keywords)];
+}
+
 export function pickPriceRange(config: TenantConfig, body: string): string | null {
   const lower = body.toLowerCase();
   for (const [key, range] of Object.entries(config.prices.ranges)) {

@@ -16,6 +16,8 @@ import type { ServerDeps } from "./types.js";
 const HELP_TEXT =
   "Owner commands: TAKE OVER, RESUME, REPLY <phone|last> <message>, CLOSED <day or date>, OPEN <day> <hours>, HOURS <days> <hours>, ADD SERVICE <name>, PAUSE, UNPAUSE, UNDO. Reply YES or NO to confirm a pending change.";
 
+const modelOwnerPatchSchema = ownerPatchSchema.strict();
+
 function summarizePatch(patch: OwnerPatch): string {
   if (patch.tenantStatus === "paused") return "pause the assistant";
   if (patch.tenantStatus === "live") return "unpause the assistant";
@@ -34,6 +36,33 @@ function summarizePatch(patch: OwnerPatch): string {
     return `hours ${parts.join(", ")}`;
   }
   return "update settings";
+}
+
+function hasEffectiveChange(
+  config: TenantConfig,
+  tenantStatus: TenantRow["status"],
+  patch: OwnerPatch,
+): boolean {
+  if (patch.tenantStatus) {
+    const currentStatus = tenantStatus === "paused" ? "paused" : "live";
+    if (patch.tenantStatus !== currentStatus) return true;
+  }
+  if (patch.addServices?.some((service) => !config.services.some((existing) => existing.toLowerCase() === service.toLowerCase()))) {
+    return true;
+  }
+  if (patch.closedDates?.some((date) => !config.closedDates.includes(date))) return true;
+  if (patch.hours) {
+    for (const [day, value] of Object.entries(patch.hours)) {
+      const current = config.hours[day as keyof typeof config.hours];
+      if (!current || !value) return true;
+      if ("closed" in current || "closed" in value) {
+        if (!("closed" in current) || !("closed" in value)) return true;
+      } else if (current.open !== value.open || current.close !== value.close) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 async function proposeChange(
@@ -55,14 +84,17 @@ Do not include anything that is not part of the patch.`,
       maxTokens: 250,
       tenantId: tenant.id,
     });
-    const parsed = ownerPatchSchema.safeParse(JSON.parse(response.text));
-    if (parsed.success && Object.keys(parsed.data).length > 0) {
+    const parsed = modelOwnerPatchSchema.safeParse(JSON.parse(response.text));
+    if (parsed.success && hasEffectiveChange(config, tenant.status, parsed.data)) {
       return { patch: parsed.data, summary: summarizePatch(parsed.data), command: "inferred" };
     }
   } catch {
     // Fall through to the deterministic parser.
   }
-  return parseDeterministicOwnerChange(body, { config, now });
+
+  const deterministic = parseDeterministicOwnerChange(body, { config, now });
+  if (deterministic) return deterministic;
+  return null;
 }
 
 function applyPatch(config: TenantConfig, patch: OwnerPatch): TenantConfig {

@@ -23,19 +23,19 @@ function conversationMessages(ctx: AgentContext) {
 
 async function extractFields(ctx: AgentContext): Promise<LeadExtraction> {
   const userTexts = ctx.messages.filter((message) => message.direction === "inbound").map((message) => message.body);
+  const response = await ctx.infer({
+    task: "extract",
+    system: extractionPrompt(ctx),
+    messages: conversationMessages(ctx),
+    json: true,
+    maxTokens: 300,
+    sessionId: ctx.conversation.id,
+  });
   try {
-    const response = await ctx.infer({
-      task: "extract",
-      system: extractionPrompt(ctx),
-      messages: conversationMessages(ctx),
-      json: true,
-      maxTokens: 300,
-      sessionId: ctx.conversation.id,
-    });
     const parsed = JSON.parse(response.text) as unknown;
     return leadExtractionSchema.parse(parsed);
   } catch (error) {
-    ctx.log("warn", "agent_extract_fallback", "extraction fell back to local heuristics", {
+    ctx.log("warn", "agent_extract_fallback", "extraction returned unusable JSON; fell back to local heuristics", {
       agent: "qualify",
       error: error instanceof Error ? error.message : String(error),
     });
@@ -61,18 +61,14 @@ function intentForField(field: string): string {
 }
 
 async function askQuestion(ctx: AgentContext, field: string, fallbackQuestion: string): Promise<string> {
-  try {
-    const response = await ctx.infer({
-      task: "reply",
-      system: `${v1(ctx)}\nINTENT: ${intentForField(field)}\nQUESTION: ${fallbackQuestion}`,
-      messages: conversationMessages(ctx),
-      maxTokens: 120,
-      sessionId: ctx.conversation.id,
-    });
-    return response.text.trim();
-  } catch {
-    return fallbackQuestion;
-  }
+  const response = await ctx.infer({
+    task: "reply",
+    system: `${v1(ctx)}\nINTENT: ${intentForField(field)}\nQUESTION: ${fallbackQuestion}`,
+    messages: conversationMessages(ctx),
+    maxTokens: 120,
+    sessionId: ctx.conversation.id,
+  });
+  return response.text.trim();
 }
 
 export async function handle(ctx: AgentContext): Promise<AgentResult> {

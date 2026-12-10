@@ -139,7 +139,7 @@ export function SimulatorPage() {
                     rows={3}
                     value={body}
                     onChange={(event) => setBody(event.target.value)}
-                    placeholder="Hi, my outlet in the kitchen is sparking"
+                    placeholder="Hi, two outlets in my kitchen stopped working"
                     className="w-full rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
                   />
                 </Field>

@@ -4,6 +4,7 @@ import { desc, eq } from "drizzle-orm";
 import { auditLog, pendingOwnerChanges } from "@tj/db";
 import { closeTestDb } from "@tj/db/testing";
 import { nextWeekdayDate } from "@tj/core";
+import type { ChatRequest, ModelProvider, ProviderResponse } from "@tj/inference";
 import { setupServerTest } from "./helpers.js";
 import { ingestInboundSms } from "../engine/ingest.js";
 
@@ -27,7 +28,7 @@ test("owner takeover stops agent replies and relays lead texts, resume restores 
   const leadPhone = "+16175550123";
   const ownerPhone = fixture.tenant.ownerMobiles[0] ?? "+16175550191";
 
-  await ingestInboundSms(deps, { tenant: fixture.tenant, from: leadPhone, body: "Hi, my outlet is sparking" });
+  await ingestInboundSms(deps, { tenant: fixture.tenant, from: leadPhone, body: "Hi, two outlets stopped working" });
   await drain();
   const [conversation] = await fixture.repo.listActiveConversations(5);
   assert.ok(conversation);
@@ -64,7 +65,7 @@ test("closed Friday becomes a pending change, YES applies and audits it, undo re
   const leadPhone = "+16175550123";
   const ownerPhone = fixture.tenant.ownerMobiles[0] ?? "+16175550191";
 
-  await ingestInboundSms(deps, { tenant: fixture.tenant, from: leadPhone, body: "Hi, my outlet is sparking" });
+  await ingestInboundSms(deps, { tenant: fixture.tenant, from: leadPhone, body: "Hi, two outlets stopped working" });
   await drain();
 
   await ingestInboundSms(deps, { tenant: fixture.tenant, from: ownerPhone, body: "closed Friday" });
@@ -104,4 +105,45 @@ test("closed Friday becomes a pending change, YES applies and audits it, undo re
     .where(eq(auditLog.tenantId, fixture.tenant.id))
     .orderBy(desc(auditLog.createdAt));
   assert.ok(afterUndo.some((row) => row.action === "config.undo"));
+});
+
+class JunkOwnerExtractProvider implements ModelProvider {
+  readonly name = "junk-owner-extract";
+
+  async chat(request: ChatRequest): Promise<ProviderResponse> {
+    const text =
+      request.task === "extract"
+        ? JSON.stringify({ hours: "not an object", unexpected: true })
+        : "This model text must never become the read-back.";
+    return {
+      text,
+      model: "junk-model",
+      usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+    };
+  }
+}
+
+test("junk owner extract JSON falls back to the deterministic read-back for closed Friday", async () => {
+  const { db, deps, transport, drain, tenant } = await setupServerTest(undefined, {
+    providers: [new JunkOwnerExtractProvider()],
+  });
+  const fixture = await tenant();
+  const ownerPhone = fixture.tenant.ownerMobiles[0] ?? "+16175550191";
+
+  await ingestInboundSms(deps, { tenant: fixture.tenant, from: ownerPhone, body: "closed Friday" });
+  await drain();
+
+  const pending = await latestPending(db, fixture.tenant.id);
+  assert.equal(pending?.status, "pending");
+  assert.match(pending?.summary ?? "", /closed Friday/i);
+  const expectedDate = nextWeekdayDate(new Date(), fixture.tenant.timezone, "fri");
+  assert.deepEqual(pending?.proposed, { closedDates: [expectedDate] });
+
+  const readBack = transport.sent.find(
+    (message) => message.to === ownerPhone && message.body.includes("Reply YES to confirm or NO to cancel"),
+  );
+  assert.ok(readBack);
+  assert.match(readBack?.body ?? "", /closed Friday/i);
+  assert.doesNotMatch(readBack?.body ?? "", /hours\s*\./);
+  assert.doesNotMatch(readBack?.body ?? "", /must never become/);
 });

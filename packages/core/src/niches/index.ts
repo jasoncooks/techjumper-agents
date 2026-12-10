@@ -23,6 +23,7 @@ export interface NicheTemplate {
   qualifyingQuestions: QualifyingQuestion[];
   urgencyRules: string[];
   emergencyKeywords: string[];
+  emergencyMessage: string;
   handoffKeywords: string[];
   defaultAgents: Record<string, boolean>;
   priceRanges: Record<string, string>;
@@ -65,7 +66,21 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
       "If there is smoke, fire, a gas leak, or a shock hazard, treat it as an emergency and hand off to the owner.",
       "If the lead says urgent, asap, or today, note urgency and prioritize the visit.",
     ],
-    emergencyKeywords: ["gas leak", "fire", "smoke", "electrical shock", "burning smell", "downed power line"],
+    emergencyKeywords: [
+      "sparking",
+      "sparks",
+      "smoke",
+      "burning smell",
+      "burning",
+      "shock",
+      "electrical shock",
+      "gas leak",
+      "fire",
+      "downed power line",
+      "exposed wire",
+    ],
+    emergencyMessage:
+      "This sounds like an electrical emergency. Please stay clear of the area and call 911 if there is fire, smoke, or danger. The owner has been alerted and will call you shortly.",
     handoffKeywords: sharedHandoff,
     defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false },
     priceRanges: {
@@ -100,7 +115,21 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
       "If the dog is injured, bleeding, or overheated, treat it as an emergency and hand off to the owner.",
       "For holiday grooming requests, note the date and prioritize early booking.",
     ],
-    emergencyKeywords: ["injured", "bleeding", "heatstroke", "seizure", "not breathing"],
+    emergencyKeywords: [
+      "injured",
+      "bleeding",
+      "heatstroke",
+      "seizure",
+      "not breathing",
+      "difficulty breathing",
+      "choking",
+      "unconscious",
+      "poisoned",
+      "broken bone",
+      "emergency vet",
+    ],
+    emergencyMessage:
+      "This sounds urgent. Please contact your emergency vet now if your dog is in distress. The owner has been alerted and will call you shortly.",
     handoffKeywords: sharedHandoff,
     defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false },
     priceRanges: { "full groom": "$70-$130", bath: "$45-$75", "nail trim": "$15-$30", puppy: "$50-$90" },
@@ -130,7 +159,21 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
       "If brakes have failed, the vehicle is smoking, or it is unsafe to drive, hand off to the owner immediately.",
       "If the lead needs a tow or is stranded, mark it urgent and alert the owner.",
     ],
-    emergencyKeywords: ["brakes failed", "no brakes", "smoke", "fire", "unsafe to drive", "stranded"],
+    emergencyKeywords: [
+      "brakes failed",
+      "no brakes",
+      "smoke",
+      "fire",
+      "unsafe to drive",
+      "stranded",
+      "burning smell",
+      "fuel leak",
+      "gas smell",
+      "sparking",
+      "wheel fell off",
+    ],
+    emergencyMessage:
+      "This sounds unsafe. Please move to a safe place and call 911 if there is fire or danger. The owner has been alerted and will call you shortly.",
     handoffKeywords: sharedHandoff,
     defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false },
     priceRanges: { "oil change": "$60-$120", brakes: "$250-$700", diagnostic: "$100-$180", tires: "$80-$200" },
@@ -160,7 +203,21 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
       "If there is flooding, structural damage, a gas leak, or fire damage, hand off to the owner immediately.",
       "For projects with a hard deadline, note the date and prioritize the estimate visit.",
     ],
-    emergencyKeywords: ["gas leak", "flooding", "structural damage", "fire", "collapse"],
+    emergencyKeywords: [
+      "gas leak",
+      "flooding",
+      "structural damage",
+      "fire",
+      "collapse",
+      "roof collapse",
+      "smoke",
+      "burning smell",
+      "sparking",
+      "exposed wiring",
+      "electrical hazard",
+    ],
+    emergencyMessage:
+      "This sounds like an emergency. Please leave the area and call 911 if anyone is in danger. The owner has been alerted and will call you shortly.",
     handoffKeywords: sharedHandoff,
     defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false },
     priceRanges: { kitchen: "$15,000-$60,000", bathroom: "$8,000-$30,000", deck: "$6,000-$20,000" },
