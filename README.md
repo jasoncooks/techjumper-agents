@@ -57,7 +57,8 @@ The dashboard includes:
 - Login screen with the single `ADMIN_PASSWORD`.
 - Sidebar navigation for Tenants, Errors, Agents, and Simulator.
 - Tenants table with status, niche, lead count, booking count, opted-out count, and last activity.
-- Tenant detail with Overview, Config, Agents, and Conversations tabs.
+- Tenant detail with Overview, Config, Agents, Conversations, and Owner texts tabs.
+- Owner texts tab with the tenant-scoped owner channel thread for alerts, commands, and confirmations. Owner numbers never become lead contacts or lead conversations.
 - Overview with status, numbers, owner mobiles, pause and resume.
 - Config form for hours, closed dates, services, tone, booking link, owner mobiles, quiet hours, and handoff keywords.
 - Agent cards with enabled toggles, version, description, stub badge, channels, and tools.
@@ -76,8 +77,9 @@ Admin API routes, all under `/api/admin` and protected by `Authorization: Bearer
 | `PATCH /tenant/:id/config` | Validate and save tenant config, then write an audit row |
 | `PATCH /tenant/:id/agents/:agentId` | Update `enabled`, `settings`, or pinned `promptVersion` |
 | `POST /tenant/:id/status` | Pause or resume a tenant |
-| `GET /tenant/:id/conversations` | Recent conversations for a tenant |
+| `GET /tenant/:id/conversations` | Recent lead conversations for a tenant |
 | `GET /conversations/:id` | One conversation with contact, messages, and booking |
+| `GET /tenant/:id/owner-messages` | Tenant-scoped owner channel thread (also available as `/owner-texts`) |
 | `GET /events?level=error` | Error events plus failed and dead jobs |
 | `GET /agents` | Agent catalog from the registry |
 | `POST /simulate` | Run a simulator action when `ENABLE_SIMULATOR` is true |

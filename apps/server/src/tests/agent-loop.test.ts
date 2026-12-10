@@ -35,14 +35,14 @@ test("missed call runs intake, qualify, and booking to a booked conversation wit
     await drain();
   }
 
-  const conversation = await fixture.repo.getConversation(missed.conversation.id);
+  const conversation = await fixture.repo.getConversation(missed.conversation!.id);
   assert.equal(conversation?.status, "booked");
   assert.equal(conversation?.currentAgent, null);
   assert.equal(conversation?.fields.name, "Dana");
   assert.equal(conversation?.fields.address, "123 Dorchester St");
   assert.equal(conversation?.fields.urgency, "urgent");
 
-  const bookings = await fixture.repo.getBookingsByConversation(missed.conversation.id);
+  const bookings = await fixture.repo.getBookingsByConversation(missed.conversation!.id);
   assert.equal(bookings.length, 1);
   assert.equal(bookings[0]?.status, "pending");
   assert.match(bookings[0]?.slotText ?? "", /tomorrow at 9am/i);

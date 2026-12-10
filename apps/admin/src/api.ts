@@ -3,6 +3,7 @@ import type {
   ConversationDetail,
   ConversationSummary,
   EventsResponse,
+  OwnerMessage,
   SimulationResult,
   TenantConfig,
   TenantDetail,
@@ -111,6 +112,10 @@ export const api = {
 
   getConversation(id: string): Promise<ConversationDetail> {
     return request(`/conversations/${id}`);
+  },
+
+  listOwnerMessages(id: string): Promise<OwnerMessage[]> {
+    return request(`/tenant/${id}/owner-messages`);
   },
 
   listEvents(level = "error"): Promise<EventsResponse> {

@@ -14,9 +14,9 @@ export function Layout({ route, onLogout, children }: { route: Route; onLogout: 
   const active = route.segments[0] ?? "tenants";
 
   return (
-    <div className="min-h-screen bg-gray-50 text-slate-900">
-      <header className="border-b border-gray-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+    <div className="flex min-h-screen flex-col bg-gray-50 text-slate-900">
+      <header className="shrink-0 border-b border-gray-200 bg-white">
+        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex items-baseline gap-3">
             <span className="text-base font-semibold tracking-tight">TechJumper Agents</span>
             <span className="hidden text-xs text-slate-500 sm:inline">Internal admin</span>
@@ -34,8 +34,8 @@ export function Layout({ route, onLogout, children }: { route: Route; onLogout: 
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-7xl flex-col md:flex-row">
-        <nav className="flex gap-1 overflow-x-auto border-b border-gray-200 bg-white px-4 py-2 md:w-52 md:flex-col md:border-b-0 md:border-r md:px-3 md:py-6">
+      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col md:flex-row">
+        <nav className="flex gap-1 overflow-x-auto border-b border-gray-200 bg-white px-4 py-2 md:w-52 md:flex-col md:self-stretch md:overflow-visible md:border-b-0 md:border-r md:border-r-gray-200 md:px-3 md:py-6">
           {navItems.map((item) => {
             const selected = active === item.id || (item.id === "tenants" && active === "tenant");
             return (

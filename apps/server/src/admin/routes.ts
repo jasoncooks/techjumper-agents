@@ -47,10 +47,15 @@ export function adminRouter(deps: ServerDeps): Router {
       last_activity: string | null;
     }>(sql`
       select t.id, t.slug, t.business_name, t.niche, t.status, t.timezone, t.plan,
-        (select count(*)::int from contacts c where c.tenant_id = t.id) as lead_count,
+        (select count(*)::int from contacts c
+          where c.tenant_id = t.id and not (c.phone = any(t.owner_mobiles))) as lead_count,
         (select count(*)::int from bookings b where b.tenant_id = t.id) as booking_count,
-        (select count(*)::int from contacts c where c.tenant_id = t.id and c.opted_out = true) as opted_out_count,
-        (select max(m.created_at) from messages m where m.tenant_id = t.id) as last_activity
+        (select count(*)::int from contacts c
+          where c.tenant_id = t.id and c.opted_out = true and not (c.phone = any(t.owner_mobiles))) as opted_out_count,
+        (select max(m.created_at) from messages m
+          join conversations c2 on c2.id = m.conversation_id
+          join contacts ct2 on ct2.id = c2.contact_id
+          where m.tenant_id = t.id and not (ct2.phone = any(t.owner_mobiles))) as last_activity
       from tenants t
       order by t.created_at asc
     `);
@@ -191,7 +196,9 @@ export function adminRouter(deps: ServerDeps): Router {
         (select b.status from bookings b where b.conversation_id = c.id order by b.created_at desc limit 1) as booking_status
       from conversations c
       join contacts ct on ct.id = c.contact_id
+      join tenants t on t.id = c.tenant_id
       where c.tenant_id = ${req.params.id}
+        and not (ct.phone = any(t.owner_mobiles))
       order by coalesce(c.last_message_at, c.created_at) desc
       limit 100
     `);
@@ -210,6 +217,17 @@ export function adminRouter(deps: ServerDeps): Router {
         bookingStatus: row.booking_status,
       })),
     );
+  });
+
+  router.get(["/tenant/:id/owner-messages", "/tenant/:id/owner-texts"], async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    const rows = await repo.getOwnerMessages(500);
+    res.json(rows);
   });
 
   router.get("/conversations/:id", async (req, res) => {

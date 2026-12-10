@@ -78,7 +78,7 @@ export async function runSimulation(deps: ServerDeps, input: SimulationInput) {
       phone,
       callSid: `SIM-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     });
-    conversationId = ingested.conversation.id;
+    conversationId = ingested.conversation?.id ?? null;
   } else {
     const from = input.owner ? tenant.ownerMobiles[0] ?? phone : phone;
     const ingested = await ingestInboundSms(deps, {

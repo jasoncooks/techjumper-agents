@@ -149,6 +149,17 @@ export interface ConversationRow {
   createdAt: string;
 }
 
+export interface OwnerMessage {
+  id: string;
+  tenantId: string;
+  direction: "inbound" | "outbound";
+  sender: "lead" | "agent" | "owner" | "system";
+  body: string;
+  twilioSid: string | null;
+  status: string;
+  createdAt: string;
+}
+
 export interface ConversationDetail {
   conversation: ConversationRow;
   contact: Contact | null;

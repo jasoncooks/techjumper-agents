@@ -33,6 +33,14 @@ const inboundPayloadSchema = z.object({
   kind: z.string().optional(),
 });
 
+const ownerSmsPayloadSchema = z.object({
+  tenantId: z.string().uuid(),
+  messageId: z.string().uuid().optional(),
+  from: z.string().min(1),
+  body: z.string(),
+  kind: z.string().optional(),
+});
+
 const missedCallPayloadSchema = z.object({
   tenantId: z.string().uuid(),
   conversationId: z.string().uuid(),
@@ -423,6 +431,13 @@ async function handleInbound(
   payload: z.infer<typeof inboundPayloadSchema>,
 ): Promise<void> {
   const repo = tenantRepo(deps.db, tenant.id);
+  const body = payload.body ?? "";
+
+  if (isOwnerNumber(tenant, payload.from)) {
+    await handleOwnerCommand(deps, tenant, payload.from, body);
+    return;
+  }
+
   const conversation = await repo.getConversation(payload.conversationId);
   if (!conversation) {
     await repo.logEvent("error", "conversation_missing", "inbound job conversation was not found");
@@ -434,12 +449,6 @@ async function handleInbound(
     return;
   }
   const now = deps.now ? deps.now() : new Date();
-  const body = payload.body ?? "";
-
-  if (isOwnerNumber(tenant, payload.from)) {
-    await handleOwnerCommand(deps, tenant, payload.from, body);
-    return;
-  }
 
   if (isOptOutKeyword(body)) {
     await handleOptOut(deps, tenant, repo, conversation, contact, now, body);
@@ -559,11 +568,18 @@ export async function processJob(deps: ServerDeps, job: JobRow): Promise<void> {
   if (!job.tenantId) {
     throw new Error(`job ${job.id} (${job.type}) has no tenant`);
   }
-  if (job.type !== "missed_call" && job.type !== "inbound_sms") return;
-  const payload = job.type === "missed_call" ? missedCallPayloadSchema.parse(job.payload) : inboundPayloadSchema.parse(job.payload);
+  if (job.type !== "missed_call" && job.type !== "inbound_sms" && job.type !== "owner_sms") return;
   const repo = tenantRepo(deps.db, job.tenantId);
   const tenant = await repo.getTenant();
   if (!tenant) throw new Error(`tenant ${job.tenantId} not found`);
+
+  if (job.type === "owner_sms") {
+    const payload = ownerSmsPayloadSchema.parse(job.payload);
+    await handleOwnerCommand(deps, tenant, payload.from, payload.body ?? "");
+    return;
+  }
+
+  const payload = job.type === "missed_call" ? missedCallPayloadSchema.parse(job.payload) : inboundPayloadSchema.parse(job.payload);
   if (tenant.status === "paused") {
     const ownerMessage =
       job.type === "inbound_sms" && isOwnerNumber(tenant, inboundPayloadSchema.parse(job.payload).from);

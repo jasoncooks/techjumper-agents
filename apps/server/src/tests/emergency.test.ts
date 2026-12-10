@@ -25,7 +25,7 @@ test("emergency keywords hand off before any model call and text the owner the t
   });
   await drain();
 
-  const conversation = await fixture.repo.getConversation(missed.conversation.id);
+  const conversation = await fixture.repo.getConversation(missed.conversation!.id);
   assert.equal(conversation?.status, "handoff");
   assert.equal(conversation?.currentAgent, null);
   assert.equal(conversation?.fields.urgency, "emergency");

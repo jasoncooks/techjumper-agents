@@ -135,11 +135,20 @@ export async function handleSendSms(deps: ServerDeps, job: JobRow): Promise<void
     statusCallback: `${deps.env.PUBLIC_BASE_URL.replace(/\/$/, "")}/twilio/status`,
   });
 
-  if (payload.recordMessage && payload.conversationId) {
+  if (payload.kind === "owner") {
+    await repo.addOwnerMessage({
+      direction: "outbound",
+      sender: payload.sender ?? "system",
+      body,
+      twilioSid: result.sid,
+      status: "sent",
+      createdAt: now,
+    });
+  } else if (payload.recordMessage && payload.conversationId) {
     await repo.addMessage({
       conversationId: payload.conversationId,
       direction: "outbound",
-      sender: payload.sender ?? (payload.kind === "owner" ? "owner" : "agent"),
+      sender: payload.sender ?? "agent",
       body,
       twilioSid: result.sid,
       status: "sent",

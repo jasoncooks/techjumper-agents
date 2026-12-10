@@ -37,6 +37,7 @@ const TABLES = [
   "model_calls",
   "event_logs",
   "bookings",
+  "owner_messages",
   "messages",
   "conversations",
   "contacts",

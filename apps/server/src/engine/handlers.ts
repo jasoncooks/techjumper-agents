@@ -8,6 +8,7 @@ export function createJobHandlers(deps: ServerDeps): Record<string, JobHandler> 
   return {
     missed_call: leadHandler,
     inbound_sms: leadHandler,
+    owner_sms: leadHandler,
     send_sms: (job) => handleSendSms(deps, job),
   };
 }

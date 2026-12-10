@@ -11,6 +11,7 @@ import {
   jobs,
   messages,
   modelCalls,
+  ownerMessages,
   pendingOwnerChanges,
   rateLimitBuckets,
   tenantAgents,
@@ -22,6 +23,7 @@ export type TenantRow = typeof tenants.$inferSelect;
 export type ContactRow = typeof contacts.$inferSelect;
 export type ConversationRow = typeof conversations.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
+export type OwnerMessageRow = typeof ownerMessages.$inferSelect;
 export type BookingRow = typeof bookings.$inferSelect;
 
 export interface CreateMessageInput {
@@ -32,6 +34,15 @@ export interface CreateMessageInput {
   twilioSid?: string | null;
   status?: "queued" | "sent" | "delivered" | "failed" | "received";
   agentId?: string | null;
+  createdAt?: Date;
+}
+
+export interface CreateOwnerMessageInput {
+  direction: "inbound" | "outbound";
+  sender: "owner" | "system" | "agent";
+  body: string;
+  twilioSid?: string | null;
+  status?: "queued" | "sent" | "delivered" | "failed" | "received";
   createdAt?: Date;
 }
 
@@ -329,6 +340,53 @@ export function tenantRepo(db: Database, tenantId: string) {
         .where(and(eq(messages.tenantId, tenantId), eq(messages.conversationId, conversationId)))
         .orderBy(asc(messages.createdAt))
         .limit(limit);
+    },
+
+    async addOwnerMessage(input: CreateOwnerMessageInput): Promise<OwnerMessageRow> {
+      const [row] = await db
+        .insert(ownerMessages)
+        .values({
+          tenantId,
+          direction: input.direction,
+          sender: input.sender,
+          body: input.body,
+          twilioSid: input.twilioSid ?? null,
+          status: input.status ?? (input.direction === "inbound" ? "received" : "queued"),
+          createdAt: input.createdAt ?? new Date(),
+        })
+        .returning();
+      if (!row) throw new Error("failed to add owner message");
+      return row;
+    },
+
+    async getOwnerMessages(limit = 200): Promise<OwnerMessageRow[]> {
+      return db
+        .select()
+        .from(ownerMessages)
+        .where(eq(ownerMessages.tenantId, tenantId))
+        .orderBy(asc(ownerMessages.createdAt))
+        .limit(limit);
+    },
+
+    async findOwnerMessageByTwilioSid(sid: string): Promise<OwnerMessageRow | null> {
+      const [row] = await db
+        .select()
+        .from(ownerMessages)
+        .where(and(eq(ownerMessages.tenantId, tenantId), eq(ownerMessages.twilioSid, sid)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async updateOwnerMessageStatus(
+      id: string,
+      status: "queued" | "sent" | "delivered" | "failed" | "received",
+    ): Promise<OwnerMessageRow | null> {
+      const [row] = await db
+        .update(ownerMessages)
+        .set({ status })
+        .where(and(eq(ownerMessages.tenantId, tenantId), eq(ownerMessages.id, id)))
+        .returning();
+      return row ?? null;
     },
 
     async createBooking(input: CreateBookingInput): Promise<BookingRow> {

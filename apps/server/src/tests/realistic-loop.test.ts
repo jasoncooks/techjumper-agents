@@ -40,7 +40,7 @@ test("realistic fake model still reaches a booking or safe handoff with normaliz
   }
 
   assert.ok(provider.calls > 0);
-  const conversation = await fixture.repo.getConversation(missed.conversation.id);
+  const conversation = await fixture.repo.getConversation(missed.conversation!.id);
   assert.ok(conversation);
   if (conversation.status === "booked") {
     const bookings = await fixture.repo.getBookingsByConversation(conversation.id);
@@ -93,7 +93,7 @@ test("an unrecoverable inference failure hands off with the fixed fallback text"
   await ingestInboundSms(deps, { tenant: fixture.tenant, from: leadPhone, body: "Hi, two outlets stopped working" });
   await drain();
 
-  const conversation = await fixture.repo.getConversation(missed.conversation.id);
+  const conversation = await fixture.repo.getConversation(missed.conversation!.id);
   assert.equal(conversation?.status, "handoff");
   assert.ok(transport.sent.some((message) => message.to === leadPhone && message.body === FALLBACK));
 
@@ -113,7 +113,7 @@ test("an empty model reply falls back to a handoff instead of going silent", asy
   await ingestInboundSms(deps, { tenant: fixture.tenant, from: leadPhone, body: "Hi, two outlets stopped working" });
   await drain();
 
-  const conversation = await fixture.repo.getConversation(missed.conversation.id);
+  const conversation = await fixture.repo.getConversation(missed.conversation!.id);
   assert.equal(conversation?.status, "handoff");
   assert.ok(transport.sent.some((message) => message.to === leadPhone && message.body === FALLBACK));
 

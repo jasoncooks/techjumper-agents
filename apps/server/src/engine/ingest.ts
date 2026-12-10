@@ -15,23 +15,55 @@ export async function ingestInboundSms(deps: ServerDeps, input: IngestSmsInput) 
   if (input.sid) {
     const existing = await repo.findMessageByTwilioSid(input.sid);
     if (existing) {
-      return { duplicate: true as const, contact: null, conversation: null, message: existing };
+      return { duplicate: true as const, contact: null, conversation: null, message: existing, ownerMessage: null };
     }
+    const existingOwner = await repo.findOwnerMessageByTwilioSid(input.sid);
+    if (existingOwner) {
+      return { duplicate: true as const, contact: null, conversation: null, message: null, ownerMessage: existingOwner };
+    }
+  }
+
+  if (isOwnerNumber(input.tenant, input.from)) {
+    const ownerMessage = await repo.addOwnerMessage({
+      direction: "inbound",
+      sender: "owner",
+      body: input.body,
+      twilioSid: input.sid ?? null,
+      status: "received",
+    });
+
+    await enqueue(deps.db, {
+      type: "owner_sms",
+      tenantId: input.tenant.id,
+      idempotencyKey: input.sid ? `owner-sms:${input.sid}` : null,
+      payload: {
+        tenantId: input.tenant.id,
+        messageId: ownerMessage.id,
+        from: input.from,
+        body: input.body,
+        kind: "owner_sms",
+      },
+    });
+
+    return {
+      duplicate: false as const,
+      contact: null,
+      conversation: null,
+      message: null,
+      ownerMessage,
+    };
   }
 
   const contact = await repo.upsertContact({ phone: input.from, source: "sms" });
   const isNew = Math.abs(Date.now() - contact.firstContactAt.getTime()) < 3000;
   if (isNew) await repo.addConsent("first_contact", contact.id);
 
-  const owner = isOwnerNumber(input.tenant, input.from);
-  const conversation = owner
-    ? await repo.getOrCreateConversation(contact.id, { status: "closed", currentAgent: "owner" })
-    : await repo.getOrCreateConversation(contact.id, { status: "active", currentAgent: "intake" });
+  const conversation = await repo.getOrCreateConversation(contact.id, { status: "active", currentAgent: "intake" });
 
   const message = await repo.addMessage({
     conversationId: conversation.id,
     direction: "inbound",
-    sender: owner ? "owner" : "lead",
+    sender: "lead",
     body: input.body,
     twilioSid: input.sid ?? null,
     status: "received",
@@ -51,7 +83,7 @@ export async function ingestInboundSms(deps: ServerDeps, input: IngestSmsInput) 
     },
   });
 
-  return { duplicate: false as const, contact, conversation, message };
+  return { duplicate: false as const, contact, conversation, message, ownerMessage: null };
 }
 
 export interface IngestMissedCallInput {
@@ -62,6 +94,13 @@ export interface IngestMissedCallInput {
 
 export async function ingestMissedCall(deps: ServerDeps, input: IngestMissedCallInput) {
   const repo = tenantRepo(deps.db, input.tenant.id);
+  if (isOwnerNumber(input.tenant, input.phone)) {
+    await repo.logEvent("info", "owner_missed_call_ignored", "missed call from an owner mobile was ignored", {
+      phone: input.phone,
+      callSid: input.callSid ?? null,
+    });
+    return { contact: null, conversation: null };
+  }
   const contact = await repo.upsertContact({ phone: input.phone, source: "missed_call" });
   const isNew = Math.abs(Date.now() - contact.firstContactAt.getTime()) < 3000;
   if (isNew) await repo.addConsent("first_contact", contact.id);

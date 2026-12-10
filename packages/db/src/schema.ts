@@ -153,6 +153,26 @@ export const messages = pgTable(
   ],
 );
 
+export const ownerMessages = pgTable(
+  "owner_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    direction: messageDirectionEnum("direction").notNull(),
+    sender: messageSenderEnum("sender").notNull().default("system"),
+    body: text("body").notNull(),
+    twilioSid: text("twilio_sid"),
+    status: messageStatusEnum("status").notNull().default("queued"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("owner_messages_tenant_idx").on(table.tenantId),
+    index("owner_messages_twilio_sid_idx").on(table.twilioSid),
+  ],
+);
+
 export const bookings = pgTable(
   "bookings",
   {
@@ -314,6 +334,7 @@ export const schema = {
   contacts,
   conversations,
   messages,
+  ownerMessages,
   bookings,
   eventLogs,
   modelCalls,

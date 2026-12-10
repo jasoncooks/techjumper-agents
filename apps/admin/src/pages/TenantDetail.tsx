@@ -6,14 +6,16 @@ import { Badge, Button, Card, ErrorNotice, Loading, PageHeader, cn, formatDate }
 import { AgentsPanel } from "./AgentsPanel";
 import { ConfigForm } from "./ConfigForm";
 import { ConversationsPanel } from "./ConversationsPanel";
+import { OwnerTextsPanel } from "./OwnerTextsPanel";
 
-type Tab = "overview" | "config" | "agents" | "conversations";
+type Tab = "overview" | "config" | "agents" | "conversations" | "owner";
 
 const tabs: Array<{ id: Tab; label: string }> = [
   { id: "overview", label: "Overview" },
   { id: "config", label: "Config" },
   { id: "agents", label: "Agents" },
   { id: "conversations", label: "Conversations" },
+  { id: "owner", label: "Owner texts" },
 ];
 
 export function TenantDetailPage({ tenantId }: { tenantId: string }) {
@@ -220,6 +222,8 @@ export function TenantDetailPage({ tenantId }: { tenantId: string }) {
       ) : null}
 
       {tab === "conversations" ? <ConversationsPanel tenantId={tenant.id} /> : null}
+
+      {tab === "owner" ? <OwnerTextsPanel tenantId={tenant.id} /> : null}
     </div>
   );
 }

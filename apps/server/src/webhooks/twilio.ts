@@ -1,6 +1,6 @@
 import express, { type Request, type Response, type Router } from "express";
 import { eq } from "drizzle-orm";
-import { eventLogs, messages, resolveTenantByNumber, tenantRepo } from "@tj/db";
+import { eventLogs, messages, ownerMessages, resolveTenantByNumber, tenantRepo } from "@tj/db";
 import { verifyTwilioSignature } from "@tj/messaging";
 import { ingestInboundSms, ingestMissedCall } from "../engine/ingest.js";
 import type { ServerDeps } from "../engine/types.js";
@@ -100,13 +100,24 @@ export function twilioWebhookRouter(deps: ServerDeps): Router {
       return;
     }
     const [message] = await deps.db.select().from(messages).where(eq(messages.twilioSid, sid)).limit(1);
+    const rawStatus = (params.MessageStatus ?? "").toLowerCase();
+    const status = rawStatus === "delivered" ? "delivered" : rawStatus === "sent" ? "sent" : rawStatus === "failed" || rawStatus === "undelivered" ? "failed" : null;
     if (!message) {
+      if (status) {
+        const ownerMessage = await deps.db
+          .select()
+          .from(ownerMessages)
+          .where(eq(ownerMessages.twilioSid, sid))
+          .limit(1);
+        const ownerRow = ownerMessage[0];
+        if (ownerRow) {
+          await tenantRepo(deps.db, ownerRow.tenantId).updateOwnerMessageStatus(ownerRow.id, status);
+        }
+      }
       res.status(204).end();
       return;
     }
     const repo = tenantRepo(deps.db, message.tenantId);
-    const rawStatus = (params.MessageStatus ?? "").toLowerCase();
-    const status = rawStatus === "delivered" ? "delivered" : rawStatus === "sent" ? "sent" : rawStatus === "failed" || rawStatus === "undelivered" ? "failed" : null;
     if (status) await repo.updateMessage(message.id, { status });
     if (status === "failed") {
       await repo.logEvent("error", "sms_failed", `message ${sid} failed`, {
