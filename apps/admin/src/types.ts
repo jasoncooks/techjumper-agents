@@ -79,11 +79,18 @@ export interface AgentView {
   promptVersion: string | null;
 }
 
+export interface TenantCounts {
+  leadCount: number;
+  bookingCount: number;
+  optedOutCount: number;
+}
+
 export interface TenantDetail {
   tenant: Tenant;
   config: ConfigRow | null;
   agents: AgentView[];
   numbers: PhoneNumber[];
+  counts?: TenantCounts;
 }
 
 export interface ConversationSummary {

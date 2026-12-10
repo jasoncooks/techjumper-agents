@@ -63,6 +63,45 @@ test("Twilio SMS webhook stores the inbound message and the worker replies", asy
   }
 });
 
+test("admin tenant detail includes lead, booking, and opt out counts", async () => {
+  const { deps, tenant } = await setupServerTest();
+  const fixture = await tenant();
+  const contact = await fixture.repo.upsertContact({ phone: "+16175550222", name: "Dana" });
+  await fixture.repo.updateContact(contact.id, { optedOut: true });
+  const conversation = await fixture.repo.getOrCreateConversation(contact.id);
+  await fixture.repo.createBooking({
+    conversationId: conversation.id,
+    contactId: contact.id,
+    slotText: "tomorrow at 9am",
+  });
+
+  const server = createApp(deps).listen(0);
+  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  const address = server.address() as AddressInfo;
+  try {
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const login = await fetch(`${baseUrl}/api/admin/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ password: "test-password" }),
+    });
+    const { token } = (await login.json()) as { token: string };
+
+    const response = await fetch(`${baseUrl}/api/admin/tenant/${fixture.tenant.id}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    assert.equal(response.status, 200);
+    const detail = (await response.json()) as {
+      tenant: { id: string };
+      counts: { leadCount: number; bookingCount: number; optedOutCount: number };
+    };
+    assert.equal(detail.tenant.id, fixture.tenant.id);
+    assert.deepEqual(detail.counts, { leadCount: 1, bookingCount: 1, optedOutCount: 1 });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 test("admin login and bearer auth protect the admin API", async () => {
   await withServer(async (baseUrl) => {
     const denied = await fetch(`${baseUrl}/api/admin/tenants`);

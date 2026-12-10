@@ -88,6 +88,22 @@ export function adminRouter(deps: ServerDeps): Router {
     const agentMap = new Map(agentRows.map((row) => [row.agentId, row]));
     const template = getNicheTemplate(tenant.niche);
     const numbers = await deps.db.select().from(phoneNumbers).where(eq(phoneNumbers.tenantId, tenant.id));
+    const countsResult = await deps.db.execute<{
+      lead_count: number;
+      booking_count: number;
+      opted_out_count: number;
+    }>(sql`
+      select
+        (select count(*)::int from contacts c
+          where c.tenant_id = t.id and not (c.phone = any(t.owner_mobiles))) as lead_count,
+        (select count(*)::int from bookings b where b.tenant_id = t.id) as booking_count,
+        (select count(*)::int from contacts c
+          where c.tenant_id = t.id and c.opted_out = true and not (c.phone = any(t.owner_mobiles))) as opted_out_count
+      from tenants t
+      where t.id = ${tenant.id}
+    `);
+    const counts = countsResult.rows[0];
+
     const agents = listAgents().map((agent) => {
       const row = agentMap.get(agent.manifest.id);
       return {
@@ -104,7 +120,17 @@ export function adminRouter(deps: ServerDeps): Router {
         promptVersion: row?.promptVersion ?? null,
       };
     });
-    res.json({ tenant, config: configRow, agents, numbers });
+    res.json({
+      tenant,
+      config: configRow,
+      agents,
+      numbers,
+      counts: {
+        leadCount: Number(counts?.lead_count ?? 0),
+        bookingCount: Number(counts?.booking_count ?? 0),
+        optedOutCount: Number(counts?.opted_out_count ?? 0),
+      },
+    });
   });
 
   router.patch("/tenant/:id/config", async (req, res) => {

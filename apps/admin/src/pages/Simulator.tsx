@@ -5,15 +5,42 @@ import {
   Badge,
   Button,
   Card,
+  CardSkeleton,
   EmptyState,
   ErrorNotice,
   Field,
   Input,
-  Loading,
   PageHeader,
+  Textarea,
   cn,
-  formatDate,
+  humanize,
 } from "../ui";
+import { ChatThread, type ThreadMessage } from "../components/ChatThread";
+import { bookingStatusChip, conversationStatusChips } from "../statusChips";
+
+function PlayIcon() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="h-4 w-4"
+    >
+      <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.3A8 8 0 1 1 21 12Z" />
+      <path d="m10 9 4 3-4 3Z" />
+    </svg>
+  );
+}
+
+function resultChips(result: SimulationResult): Array<{ label: string; tone: string }> {
+  if (result.status) return conversationStatusChips(result.status, result.booking?.status);
+  if (result.booking) return [bookingStatusChip(result.booking.status)];
+  return [];
+}
 
 export function SimulatorPage() {
   const [tenants, setTenants] = useState<TenantSummary[] | null>(null);
@@ -77,6 +104,26 @@ export function SimulatorPage() {
   }
 
   const selected = tenants?.find((tenant) => tenant.slug === tenantSlug) ?? null;
+  const messages: ThreadMessage[] = (result?.transcript ?? []).map((message) => ({
+    id: message.id,
+    sender: message.sender,
+    direction: message.direction,
+    body: message.body,
+    at: message.at,
+    agentId: message.agentId,
+  }));
+
+  if (!tenants && !error) {
+    return (
+      <>
+        <PageHeader title="Simulator" subtitle="Run the real engine with the mock transport and mock inference." />
+        <div className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
+          <CardSkeleton lines={8} />
+          <CardSkeleton lines={10} />
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
@@ -100,10 +147,9 @@ export function SimulatorPage() {
       />
 
       {error ? <ErrorNotice message={error} /> : null}
-      {!tenants && !error ? <Loading label="Loading tenants" /> : null}
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-        <Card className="p-4 sm:p-5">
+      <div className={cn("grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]", error && "mt-4")}>
+        <Card className="p-5">
           <div className="space-y-4">
             <Field label="Tenant">
               <select
@@ -120,7 +166,7 @@ export function SimulatorPage() {
             </Field>
             {selected ? (
               <p className="text-xs text-slate-500">
-                {selected.niche.replace(/_/g, " ")} · {selected.timezone} · {selected.status}
+                {selected.niche.replace(/_/g, " ")} · {selected.timezone} · {humanize(selected.status)}
               </p>
             ) : null}
 
@@ -128,19 +174,22 @@ export function SimulatorPage() {
               <Input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+16175550123" />
             </Field>
 
-            <Button className="w-full" onClick={() => void run("missed_call")} disabled={busy !== null || !tenantSlug}>
+            <Button
+              className="w-full"
+              onClick={() => void run("missed_call")}
+              disabled={busy !== null || !tenantSlug}
+            >
               {busy === "missed_call" ? "Simulating" : "Simulate missed call"}
             </Button>
 
             <div className="border-t border-gray-200 pt-4">
               <form onSubmit={sendText} className="space-y-2">
                 <Field label="Inbound text as the lead">
-                  <textarea
+                  <Textarea
                     rows={3}
                     value={body}
                     onChange={(event) => setBody(event.target.value)}
                     placeholder="Hi, two outlets in my kitchen stopped working"
-                    className="w-full rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
                   />
                 </Field>
                 <Button type="submit" variant="secondary" className="w-full" disabled={busy !== null || !body.trim()}>
@@ -155,74 +204,34 @@ export function SimulatorPage() {
           </div>
         </Card>
 
-        <Card className="flex min-h-[480px] flex-col overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4 py-3">
+        <Card className="flex h-[560px] flex-col overflow-hidden lg:h-[calc(100vh-17rem)] lg:min-h-[480px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-5 py-3">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-slate-900">Live thread</h2>
-              {result?.status ? <Badge tone={result.status}>{result.status}</Badge> : null}
-              {result?.booking ? <Badge tone={result.booking.status}>booking {result.booking.status}</Badge> : null}
+              {result ? resultChips(result).map((chip) => <Badge key={chip.label} tone={chip.tone}>{chip.label}</Badge>) : null}
             </div>
             <span className="text-xs text-slate-500">
               {result?.conversationId ? `Conversation ${result.conversationId.slice(0, 8)}` : "No conversation yet"}
             </span>
           </div>
 
-          <div ref={threadRef} className="flex-1 space-y-3 overflow-y-auto bg-gray-50 p-4">
-            {!result || result.transcript.length === 0 ? (
+          <ChatThread
+            messages={messages}
+            scrollRef={threadRef}
+            empty={
               <EmptyState
                 title="Simulate a missed call to start"
                 hint="Then send an inbound text as the lead and watch the agents work."
+                icon={<PlayIcon />}
+                className="h-full"
               />
-            ) : (
-              result.transcript.map((message) => {
-                if (message.sender === "system") {
-                  return (
-                    <div key={message.id} className="flex justify-center">
-                      <div className="max-w-[80%] rounded-md border border-gray-200 bg-white px-3 py-1.5 text-center text-xs text-slate-500">
-                        {message.body}
-                      </div>
-                    </div>
-                  );
-                }
-                const outbound = message.direction === "outbound";
-                return (
-                  <div key={message.id} className={cn("flex", outbound ? "justify-end" : "justify-start")}>
-                    <div className={cn("max-w-[80%] sm:max-w-[70%]", outbound ? "items-end" : "items-start")}>
-                      <div
-                        className={cn(
-                          "mb-1 text-xs font-medium capitalize",
-                          outbound ? "text-right text-slate-500" : "text-slate-500",
-                        )}
-                      >
-                        {message.sender}
-                        {message.agentId ? ` · ${message.agentId}` : ""}
-                      </div>
-                      <div
-                        className={cn(
-                          "whitespace-pre-wrap break-words rounded-md border px-3 py-2 text-sm",
-                          message.sender === "agent"
-                            ? "border-indigo-600 bg-indigo-600 text-white"
-                            : outbound
-                              ? "border-indigo-200 bg-white text-slate-900"
-                              : "border-gray-200 bg-white text-slate-900",
-                        )}
-                      >
-                        {message.body}
-                      </div>
-                      <div className={cn("mt-1 text-xs text-slate-400", outbound ? "text-right" : "text-left")}>
-                        {formatDate(message.at)}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
+            }
+          />
 
           {result?.booking ? (
-            <div className="border-t border-gray-200 px-4 py-2 text-xs text-slate-600">
-              Booking: {result.booking.status} · {result.booking.slotText}
-              {result.booking.bookingLink ? ` · ${result.booking.bookingLink}` : ""}
+            <div className="border-t border-gray-200 bg-white px-5 py-3 text-xs text-slate-600">
+              <span className="font-medium text-slate-700">Booking slot:</span> {result.booking.slotText}
+              {result.booking.bookingLink ? <span className="ml-2 text-slate-500">{result.booking.bookingLink}</span> : null}
             </div>
           ) : null}
         </Card>

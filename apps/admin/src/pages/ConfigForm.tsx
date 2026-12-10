@@ -1,7 +1,18 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { TenantConfig, TenantDetail, Weekday } from "../types";
-import { Button, Card, Checkbox, ErrorNotice, Field, Input, SuccessNotice, Textarea, splitLines } from "../ui";
+import {
+  Button,
+  Card,
+  Checkbox,
+  ErrorNotice,
+  Field,
+  Input,
+  SuccessNotice,
+  Textarea,
+  Toggle,
+  splitLines,
+} from "../ui";
 
 const WEEKDAYS: Array<{ id: Weekday; label: string }> = [
   { id: "mon", label: "Monday" },
@@ -77,23 +88,26 @@ export function ConfigForm({
   useEffect(() => {
     setForm(config ? toForm(config) : null);
     setError(null);
+    setSaved(false);
   }, [detail.tenant.id, detail.config?.version, config]);
 
   if (!config || !form) {
     return (
-      <Card className="p-4">
-        <p className="text-sm text-slate-600">This tenant has no config row yet.</p>
+      <Card className="p-5">
+        <p className="text-sm text-slate-500">This tenant has no config row yet.</p>
       </Card>
     );
   }
 
   function patchDay(day: Weekday, patch: Partial<DayForm>) {
+    setSaved(false);
     setForm((current) =>
       current ? { ...current, hours: { ...current.hours, [day]: { ...current.hours[day], ...patch } } } : current,
     );
   }
 
   function patch<K extends keyof FormState>(key: K, value: FormState[K]) {
+    setSaved(false);
     setForm((current) => (current ? { ...current, [key]: value } : current));
   }
 
@@ -138,8 +152,8 @@ export function ConfigForm({
   }
 
   return (
-    <div className="space-y-4">
-      <Card className="p-4 sm:p-5">
+    <div className="space-y-5">
+      <Card className="p-5">
         <h2 className="text-sm font-semibold text-slate-900">Business hours</h2>
         <p className="mt-1 text-sm text-slate-500">Closed days and closed dates are always handled as closed.</p>
         <div className="mt-4 space-y-2">
@@ -148,9 +162,9 @@ export function ConfigForm({
             return (
               <div
                 key={day.id}
-                className="flex flex-col gap-2 rounded-md border border-gray-200 px-3 py-2 sm:flex-row sm:items-center"
+                className="flex flex-col gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 sm:flex-row sm:items-center"
               >
-                <div className="flex w-full items-center justify-between gap-3 sm:w-52">
+                <div className="flex w-full items-center justify-between gap-3 sm:w-56">
                   <span className="text-sm font-medium text-slate-700">{day.label}</span>
                   <Checkbox
                     label="Closed"
@@ -181,8 +195,10 @@ export function ConfigForm({
         </div>
       </Card>
 
-      <Card className="p-4 sm:p-5">
-        <div className="grid gap-4 md:grid-cols-2">
+      <Card className="p-5">
+        <h2 className="text-sm font-semibold text-slate-900">Messaging and booking</h2>
+        <p className="mt-1 text-sm text-slate-500">How the agents present the business and hand off bookings.</p>
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
           <Field label="Closed dates" hint="One YYYY-MM-DD date per line.">
             <Textarea
               rows={3}
@@ -236,17 +252,25 @@ export function ConfigForm({
                 />
               </div>
             </Field>
-            <Checkbox
-              label="Allow replies to leads who just called or texted"
-              checked={form.allowLeadInitiated}
-              onChange={(checked) => patch("allowLeadInitiated", checked)}
-            />
+            <div className="flex items-start justify-between gap-4 rounded-md border border-gray-200 px-3 py-2">
+              <div>
+                <p className="text-sm font-medium text-slate-700">Allow lead initiated replies</p>
+                <p className="mt-0.5 text-xs text-slate-500">Reply to leads who just called or texted during quiet hours.</p>
+              </div>
+              <Toggle
+                checked={form.allowLeadInitiated}
+                onChange={(checked) => patch("allowLeadInitiated", checked)}
+                label="Allow lead initiated replies"
+              />
+            </div>
           </div>
         </div>
       </Card>
 
-      <Card className="p-4 sm:p-5">
-        <div className="grid gap-4 md:grid-cols-2">
+      <Card className="p-5">
+        <h2 className="text-sm font-semibold text-slate-900">Handoff</h2>
+        <p className="mt-1 text-sm text-slate-500">Keywords that stop the agent and bring in the owner.</p>
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
           <Field label="Handoff keywords" hint="One keyword or phrase per line.">
             <Textarea
               rows={3}
@@ -264,11 +288,15 @@ export function ConfigForm({
             />
           </Field>
         </div>
-        <div className="mt-4">
-          <Checkbox
-            label="Text the owner when a handoff happens"
+        <div className="mt-4 flex items-start justify-between gap-4 rounded-md border border-gray-200 px-3 py-2">
+          <div>
+            <p className="text-sm font-medium text-slate-700">Notify the owner on handoff</p>
+            <p className="mt-0.5 text-xs text-slate-500">Send an owner text whenever the agent hands off a lead.</p>
+          </div>
+          <Toggle
             checked={form.notifyOwner}
             onChange={(checked) => patch("notifyOwner", checked)}
+            label="Notify the owner on handoff"
           />
         </div>
       </Card>
@@ -276,11 +304,11 @@ export function ConfigForm({
       {error ? <ErrorNotice message={error} /> : null}
       {saved ? <SuccessNotice message="Config saved." /> : null}
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-col gap-3 border-t border-gray-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+        <span className="text-xs text-slate-500">Current version {detail.config?.version ?? 0}</span>
         <Button onClick={() => void save()} disabled={busy}>
           {busy ? "Saving" : "Save config"}
         </Button>
-        <span className="text-xs text-slate-500">Current version {detail.config?.version ?? 0}</span>
       </div>
     </div>
   );
