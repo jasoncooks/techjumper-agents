@@ -2,7 +2,7 @@
 
 TechJumper Agents is one shared, multi-tenant platform that runs AI agents for local service businesses such as electricians, dog groomers, auto shops, and contractors. The first agent flow is missed-call text-back: when a call is missed or a lead texts in, an agent replies within seconds, qualifies the lead, and books it.
 
-Business owners do not use an app. They work entirely over SMS: they can take over a conversation, reply to a lead, pause the assistant, close a day, change hours, add a service, and undo the last change by texting the business number. The only UI is an internal admin dashboard for the platform operator.
+Business owners do not use an app. They work entirely over SMS. They can take over a conversation, reply to a lead, pause the assistant, close a day, change hours, add a service, and undo the last change by texting the business number. The only UI is an internal admin dashboard for the platform operator.
 
 ## Architecture overview
 
@@ -18,7 +18,7 @@ This is a pnpm workspace with TypeScript strict mode and ESM everywhere.
 | `agents/*` | One self-contained folder per agent |
 | `packages/registry` | Imports every agent package and exposes the catalog |
 | `apps/server` | Express webhooks, conversation engine, worker handlers, admin API, simulator, static admin app hosting |
-| `apps/admin` | Vite + React + Tailwind admin dashboard (phase 2, served from `/admin` when built) |
+| `apps/admin` | Vite, React, and Tailwind admin dashboard served from `/admin` |
 
 Request flow:
 
@@ -48,9 +48,45 @@ worker
 
 Every tenant-owned table has a non-null `tenant_id` and an index on it. The engine only reads and writes tenant data through `tenantRepo(db, tenantId)` in `packages/db/src/tenant-repo.ts`, which always filters by tenant. Postgres row-level security policies are the planned next hardening step.
 
+## Admin dashboard
+
+`apps/admin` is a Vite, React, TypeScript, and Tailwind v4 single page app. It is built with base `/admin/` into `apps/admin/dist`, and the server serves it at `/admin`. It uses hash routing and stores the admin token in `sessionStorage`. The header shows the product name "TechJumper Agents".
+
+The dashboard includes:
+
+- Login screen with the single `ADMIN_PASSWORD`.
+- Sidebar navigation for Tenants, Errors, Agents, and Simulator.
+- Tenants table with status, niche, lead count, booking count, opted-out count, and last activity.
+- Tenant detail with Overview, Config, Agents, and Conversations tabs.
+- Overview with status, numbers, owner mobiles, pause and resume.
+- Config form for hours, closed dates, services, tone, booking link, owner mobiles, quiet hours, and handoff keywords.
+- Agent cards with enabled toggles, version, description, stub badge, channels, and tools.
+- Conversation list with a chat style thread viewer, sender labels, timestamps, and booking badges.
+- Errors feed for error events and failed or dead jobs.
+- Agents catalog from the registry.
+- Simulator page with tenant selection, "Simulate missed call", a lead phone field, an inbound text box, and the live thread.
+
+Admin API routes, all under `/api/admin` and protected by `Authorization: Bearer <token>` after login:
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /login` | Exchange `ADMIN_PASSWORD` for a 12 hour HMAC token |
+| `GET /tenants` | Tenant list with counts and last activity |
+| `GET /tenant/:id` | Tenant, config, agents, and phone numbers |
+| `PATCH /tenant/:id/config` | Validate and save tenant config, then write an audit row |
+| `PATCH /tenant/:id/agents/:agentId` | Update `enabled`, `settings`, or pinned `promptVersion` |
+| `POST /tenant/:id/status` | Pause or resume a tenant |
+| `GET /tenant/:id/conversations` | Recent conversations for a tenant |
+| `GET /conversations/:id` | One conversation with contact, messages, and booking |
+| `GET /events?level=error` | Error events plus failed and dead jobs |
+| `GET /agents` | Agent catalog from the registry |
+| `POST /simulate` | Run a simulator action when `ENABLE_SIMULATOR` is true |
+
+The server also exposes `GET /healthz` and `GET /api/health`. The root `/` redirects to `/admin` when the built app exists.
+
 ## Agent folder structure
 
-Each agent is self-contained:
+Each agent is one self-contained folder:
 
 ```
 agents/<agent-id>/
@@ -64,6 +100,8 @@ agents/<agent-id>/
     *.test.ts          manifest, settings, and handler tests
 ```
 
+The manifest declares `id`, `name`, `description`, semver `version`, a zod `settingsSchema`, `defaultSettings`, `requiredTools` such as `inference.reply` and `booking.link`, supported `channels` such as `sms`, and an optional `stub` flag. Prompts are versioned files under `src/prompts/`, and `currentPromptVersion` selects the active one.
+
 An `AgentDefinition` has a manifest, versioned prompts, a current prompt version, and a `handle` function. The engine passes an `AgentContext` with the tenant config, merged agent settings, the conversation fields and recent messages, the inbound message, an `infer` function bound to the tenant and conversation ids, and logging helpers. The agent returns a reply, updated fields, a next agent id, a status change, an optional booking, and optional owner alerts.
 
 ## How to add a new agent
@@ -76,7 +114,7 @@ An `AgentDefinition` has a manifest, versioned prompts, a current prompt version
 6. Write `README.md` with purpose, settings, prompts, and inputs and outputs.
 7. Register the agent in `packages/registry/src/index.ts` by adding one import and one array entry.
 8. If the agent should be on by default for a niche, add it to the niche template's `defaultAgents` map in `packages/core/src/niches/index.ts`.
-9. Run `pnpm typecheck` and `pnpm test`.
+9. Run `pnpm typecheck`, `pnpm test`, and `pnpm build`.
 
 ## Environment variables
 
@@ -124,8 +162,14 @@ pnpm db:migrate
 pnpm db:seed
 pnpm typecheck
 pnpm test
+pnpm build
 pnpm simulate
 ```
+
+`pnpm db:seed` is idempotent and creates two fake tenants:
+
+- South Boston Electric, electrician, number `+16175550101`, owner `+16175550191`.
+- Broadway Dog Grooming, groomer, number `+16175550102`, owner `+16175550192`.
 
 Start the server in development:
 
@@ -133,18 +177,18 @@ Start the server in development:
 pnpm dev
 ```
 
-`pnpm dev` runs the server with `tsx watch`. When the admin app exists, its Vite dev server proxies `/api` and `/twilio` to the server.
+`pnpm dev` runs the server with `tsx watch` and starts the Vite dev server for the admin app. The Vite dev server proxies `/api` and `/twilio` to `http://localhost:3000`. Open the Vite URL and use the same `ADMIN_PASSWORD` to sign in.
 
 Build and run the production bundle:
 
 ```bash
 pnpm build
-pnpm start
+PORT=3100 ADMIN_PASSWORD=dev pnpm start
 ```
 
-`pnpm build` builds the admin app if `apps/admin` exists (phase 2), then bundles `apps/server/src/index.ts` with esbuild to `apps/server/dist/index.js`. `pnpm start` runs that bundle, applies migrations when `MIGRATE_ON_START=true`, serves the admin app at `/admin` if it was built, and starts the worker unless `RUN_WORKER=false`.
+`pnpm build` builds the admin app with Vite into `apps/admin/dist`, then bundles `apps/server/src/index.ts` with esbuild to `apps/server/dist/index.js`. `pnpm start` runs that bundle, applies migrations when `MIGRATE_ON_START=true`, serves the admin app at `/admin` with an SPA fallback to `index.html`, exposes the API, and starts the worker unless `RUN_WORKER=false`.
 
-The simulator uses the real engine, queue, and database with the mock transport and the inference router (mock unless a real Subconscious key is configured). It runs a fake missed call, qualifies a lead, books the appointment, changes owner settings with a text command, and confirms it. It exits non-zero unless the conversation ends in status `booked` with a booking row. Set `SIM_OUT=simulator-transcript.txt` to also write the transcript to a file.
+The simulator uses the real engine, queue, and database with the mock transport and the inference router, which is mock unless a real Subconscious key is configured. It runs a fake missed call, qualifies a lead, books the appointment, changes owner settings with a text command, and confirms it. It exits non-zero unless the conversation ends in status `booked` with a booking row. Set `SIM_OUT=simulator-transcript.txt` to also write the transcript to a file.
 
 ## Deploy on Replit
 
@@ -155,8 +199,17 @@ The simulator uses the real engine, queue, and database with the mock transport 
 5. Run command: `pnpm start`.
 6. Replit provides `PORT`, so do not hard-code it. Set `PUBLIC_BASE_URL` to the public Replit URL.
 7. Once Twilio exists, point the voice webhook and the SMS webhook at `/twilio/voice` and `/twilio/sms`, the call status callback at `/twilio/voice-status`, and the message status callback at `/twilio/status`.
+8. Open `https://<replit-url>/admin` and sign in with `ADMIN_PASSWORD`. `GET /healthz` is available for uptime checks.
 
 No `.replit` file is needed.
+
+## Dependencies
+
+Runtime dependencies: `express`, `pg`, `drizzle-orm`, `zod`, `react`, and `react-dom`.
+
+Development dependencies: `typescript`, `tsx`, `esbuild`, `drizzle-kit`, `vite`, `@vitejs/plugin-react`, `tailwindcss`, `@tailwindcss/vite`, `@types/node`, `@types/express`, `@types/pg`, `@types/react`, and `@types/react-dom`.
+
+The platform uses Node built-ins for tests (`node:test`, `node:assert`), HTTP (`fetch`), and crypto (`node:crypto`). There is no Twilio SDK, OpenAI SDK, or router package.
 
 ## What is mocked or stubbed
 
@@ -166,7 +219,8 @@ No `.replit` file is needed.
 - Twilio number provisioning and A2P registration are out of scope. No numbers are bought or provisioned.
 - Booking uses a tenant booking link. There is no calendar adapter or real availability check yet.
 - Follow-up and estimate-recovery are registered stubs. They are disabled by default, have a placeholder v1 prompt, and return no reply.
-- The React admin dashboard is built in phase 2. The server already serves `apps/admin/dist` at `/admin` when it exists.
+- The admin Simulator runs the real engine and queue against the database, but always uses the mock transport and, unless configured otherwise, the mock inference provider.
+- Stripe keys are reserved in `.env.example` and are not used yet.
 
 ## Next steps
 
@@ -174,4 +228,5 @@ No `.replit` file is needed.
 - Add Twilio subaccounts and A2P 10DLC automation per tenant.
 - Add calendar adapters for Google Calendar and Calendly so bookings can hold real slots.
 - Add Stripe billing and usage metering.
-- Add a Monday owner summary with leads, bookings, and model cost.
+- Add the Monday owner summary text with leads, bookings, and model cost.
+- Add a public onboarding form that creates a tenant from a niche template, provisions the number, and collects hours, services, booking link, owner mobiles, and handoff rules.

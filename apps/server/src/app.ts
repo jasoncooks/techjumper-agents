@@ -20,9 +20,12 @@ export function createApp(deps: ServerDeps): Express {
   const app = express();
   app.disable("x-powered-by");
 
-  app.get("/api/health", (_req, res) => {
+  const health = (_req: express.Request, res: express.Response) => {
     res.json({ ok: true, service: "techjumper-agents" });
-  });
+  };
+
+  app.get("/healthz", health);
+  app.get("/api/health", health);
 
   app.use("/twilio", twilioWebhookRouter(deps));
   app.use("/api/admin", adminRouter(deps));
