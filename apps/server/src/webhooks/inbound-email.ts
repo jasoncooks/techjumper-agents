@@ -24,6 +24,13 @@ export function inboundEmailRouter(deps: ServerDeps): Router {
 
   const handler = async (req: Request, res: Response) => {
     if (!secretMatches(deps.env.INBOUND_EMAIL_WEBHOOK_SECRET, providedSecret(req))) {
+      await deps.db.insert(eventLogs).values({
+        tenantId: null,
+        level: "error",
+        type: "inbound_email_auth_failed",
+        message: "inbound email webhook rejected an invalid or missing secret",
+        data: { path: req.path, provider: req.params.provider ?? null },
+      });
       res.status(401).json({ error: "invalid inbound email secret" });
       return;
     }
@@ -37,7 +44,15 @@ export function inboundEmailRouter(deps: ServerDeps): Router {
     try {
       email = await parseInboundEmail(req.body, adapter);
     } catch (error) {
-      res.status(400).json({ error: error instanceof Error ? error.message : "invalid inbound email" });
+      const message = error instanceof Error ? error.message : "invalid inbound email";
+      await deps.db.insert(eventLogs).values({
+        tenantId: null,
+        level: "error",
+        type: "inbound_email_parse_failed",
+        message: `inbound email webhook could not parse the payload: ${message}`,
+        data: { adapter, provider: pathProvider ?? null },
+      });
+      res.status(400).json({ error: message });
       return;
     }
 
@@ -50,7 +65,7 @@ export function inboundEmailRouter(deps: ServerDeps): Router {
     if (!resolved) {
       await deps.db.insert(eventLogs).values({
         tenantId: null,
-        level: "warn",
+        level: "error",
         type: "unrouted_email",
         message: `inbound email to unknown address ${recipients.join(", ") || "unknown"}`,
         data: { from: email.from.email, subject: email.subject },
@@ -60,8 +75,18 @@ export function inboundEmailRouter(deps: ServerDeps): Router {
     }
 
     const repo = tenantRepo(deps.db, resolved.tenant.id);
-    const stored = await ingestInboundEmail(deps, resolved.tenant, resolved.connection, email);
-    res.status(200).json({ ok: true, id: stored.row.id, duplicate: stored.duplicate });
+    try {
+      const stored = await ingestInboundEmail(deps, resolved.tenant, resolved.connection, email);
+      res.status(200).json({ ok: true, id: stored.row.id, duplicate: stored.duplicate });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await repo.logEvent("error", "inbound_email_failed", "inbound email could not be stored", {
+        from: email.from.email,
+        subject: email.subject,
+        error: message,
+      });
+      res.status(500).json({ error: "could not store inbound email" });
+    }
   };
 
   router.post("/", handler);

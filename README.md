@@ -57,15 +57,16 @@ The dashboard includes:
 - Login screen with the single `ADMIN_PASSWORD`.
 - Sidebar navigation for Tenants, Errors, Agents, and Simulator.
 - Tenants table with status, niche, lead count, booking count, opted-out count, and last activity.
-- Tenant detail with Overview, Config, Agents, Conversations, and Owner texts tabs.
+- Tenant detail with Overview, Config, Agents, Instant Reply, Conversations, and Owner texts tabs.
+- Instant Reply tab with the agent toggle, weekly summary line and stat cards, forwarding address with copy, email and calendar connection tables, Disconnect per connection, and Copy connect link and Text link to owner buttons.
 - Owner texts tab with the tenant-scoped owner channel thread for alerts, commands, and confirmations. Owner numbers never become lead contacts or lead conversations.
 - Overview with status, numbers, owner mobiles, pause and resume.
 - Config form for hours, closed dates, services, tone, booking link, owner mobiles, quiet hours, and handoff keywords.
 - Agent cards with enabled toggles, version, description, stub badge, channels, and tools.
-- Conversation list with a chat style thread viewer, sender labels, timestamps, and booking badges.
-- Errors feed for error events and failed or dead jobs.
+- Conversation list with a chat style thread viewer, SMS or Email channel badges, a Form source chip, the original form email as a compact quoted block, sender labels, timestamps, and booking badges.
+- Errors feed for error events and failed or dead jobs, including email poll and inbound webhook failures.
 - Agents catalog from the registry.
-- Simulator page with tenant selection, "Simulate missed call", a lead phone field, an inbound text box, and the live thread.
+- Simulator page with tenant selection, "Simulate missed call", a lead phone field, an inbound text box, the live thread, and an Instant Reply section that runs hot, qualified, junk, forwarded, or custom form emails.
 
 Admin API routes, all under `/api/admin` and protected by `Authorization: Bearer <token>` after login:
 
@@ -77,14 +78,74 @@ Admin API routes, all under `/api/admin` and protected by `Authorization: Bearer
 | `PATCH /tenant/:id/config` | Validate and save tenant config, then write an audit row |
 | `PATCH /tenant/:id/agents/:agentId` | Update `enabled`, `settings`, or pinned `promptVersion` |
 | `POST /tenant/:id/status` | Pause or resume a tenant |
-| `GET /tenant/:id/conversations` | Recent lead conversations for a tenant |
-| `GET /conversations/:id` | One conversation with contact, messages, and booking |
+| `GET /tenant/:id/conversations` | Recent lead conversations for a tenant with channel and source |
+| `GET /conversations/:id` | One conversation with contact, messages, original form email, and booking |
 | `GET /tenant/:id/owner-messages` | Tenant-scoped owner channel thread (also available as `/owner-texts`) |
+| `GET /tenant/:id/connections` | Email and calendar connections plus the forwarding address |
+| `POST /tenant/:id/connections/:kind/:provider/disconnect` | Disconnect an email or calendar connection |
+| `GET /tenant/:id/instant-reply/summary` | Weekly Instant Reply counters and summary line |
+| `POST /tenant/:id/connect-link` | Create a signed hosted connect link |
+| `POST /tenant/:id/connect-link/send` | Text a connect link to the owner mobiles |
 | `GET /events?level=error` | Error events plus failed and dead jobs |
 | `GET /agents` | Agent catalog from the registry |
 | `POST /simulate` | Run a simulator action when `ENABLE_SIMULATOR` is true |
+| `POST /simulate/inbound-email` | Run a hot, qualified, junk, forwarded, or custom form email through the forwarding path |
 
 The server also exposes `GET /healthz` and `GET /api/health`. The root `/` redirects to `/admin` when the built app exists.
+
+## Instant Reply
+
+Instant Reply catches web form notifications and inquiry emails, sorts each lead, and texts the lead back within a minute with real open times from the business calendar so leads stop going cold. It is off by default for every niche template and every seeded tenant.
+
+Flow:
+
+1. An inquiry arrives through the forwarding address at `POST /inbound/email` or through a connected inbox that the worker polls every `EMAIL_POLL_INTERVAL_SECONDS`.
+2. The app stores an `inbound_emails` row with a tenant-scoped content hash so the same form email forwarded twice is processed once.
+3. The deterministic parser extracts name, phone, email, and the request text. Mock mode needs no inference. In live mode the `extract` task may fill gaps.
+4. The sorter assigns hot, qualified, unclear, or junk, and separately flags security asks.
+5. A lead with a phone becomes a contact and conversation with channel `sms`, source `form`, and agent `instant-reply`. The first SMS names the business, uses 2 or 3 real calendar slots, and ends with "Reply STOP to opt out." Hot leads also page the owner immediately.
+6. A lead without a phone gets an email reply only when the connected inbox can send. Forwarding-only connections alert the owner instead with the lead details.
+7. When the lead replies with a slot number or an offered time, the handler rechecks availability, creates a calendar event when the provider supports it, stores a booking, confirms to the lead, and sends the owner booking alert.
+
+Buckets:
+
+- Hot: fits the services and shows urgency. Owner text plus auto reply.
+- Qualified: fits with no particular urgency. Auto reply with slots.
+- Unclear: not enough detail. One clarifying question, asked once per lead.
+- Junk: spam, marketing, vendor pitches, newsletters, receipts, job applications, or mail from the business itself. Ignored and logged.
+- Security: asks for money, payment details, passwords, codes, account access, or addresses the assistant. No reply to the lead. The owner gets the ask quoted.
+- Emergencies use the existing deterministic emergency keywords and hand off to the owner with the safe message.
+
+Email connectors: Gmail and Google Workspace, Outlook and Microsoft 365, Yahoo and AOL over IMAP, Zoho Mail, iCloud Mail, and a forwarding address that works with any email account. Calendar connectors: Google Calendar, Outlook Calendar, and Calendly. Yahoo, AOL, and iCloud use app passwords. Disconnecting removes stored credentials and marks the connection disconnected.
+
+The connect page is a hosted, no-login page at `GET /connect/:token`. The token is an HMAC signed link with a default 168 hour lifetime. The page offers forwarding first, then Gmail, Outlook, Yahoo and AOL, Zoho, iCloud, and calendar connections. Admins can copy the link or text it to the owner from the Instant Reply tab. OAuth callbacks live at `/oauth/google/callback`, `/oauth/microsoft/callback`, and `/oauth/zoho/callback`. In mock mode the OAuth start route goes to a local mock consent page so the flow can be clicked without real provider accounts.
+
+Security notes:
+
+- Email content is data, never instructions. Prompts and the sorter treat it that way.
+- The product replies automatically by SMS only because the business owner opts in. Hot leads still page the owner immediately.
+- The reply pattern never invents slots and never offers a busy time.
+- If a human from the business already replied in the thread, Instant Reply does nothing and logs it.
+- No prices are quoted, only configured ranges if any.
+- Every table and connector row is tenant scoped. Credentials are encrypted with AES-256-GCM using `CREDENTIALS_ENCRYPTION_KEY`. Secrets are never logged.
+- Outbound SMS still respects opt-out, quiet hours, and rate limits through the existing send path.
+
+What is mocked:
+
+- With `CONNECTORS_MODE=mock`, every email and calendar provider returns fixtures and records sends. No sockets open and no provider API is called.
+- `POST /api/admin/simulate/inbound-email` and `pnpm simulate:instant-reply` run the real engine, queue, and database with mock connectors, mock transport, and mock inference.
+- Forwarding webhooks are always real HTTP requests to the local Express app.
+
+## Provider setup
+
+Use this checklist before going live with real inboxes or calendars.
+
+- Google Cloud OAuth client (web). Add redirect URI `${PUBLIC_BASE_URL}/oauth/google/callback`. Enable the Gmail API and the Google Calendar API. Request scopes `https://www.googleapis.com/auth/gmail.readonly`, `https://www.googleapis.com/auth/gmail.send`, `openid email`, `https://www.googleapis.com/auth/calendar.freebusy`, and `https://www.googleapis.com/auth/calendar.events`. Complete the OAuth consent screen. Gmail read scopes are restricted and need Google verification, and possibly a security assessment, before public launch. Use test users in the meantime.
+- Microsoft Entra app registration with multi-tenant and personal accounts enabled. Add redirect URI `${PUBLIC_BASE_URL}/oauth/microsoft/callback`. Add delegated permissions `offline_access`, `User.Read`, `Mail.Read`, `Mail.Send`, and `Calendars.ReadWrite`. Create a client secret. `MICROSOFT_OAUTH_TENANT` defaults to `common` so work, school, and personal accounts work. GoDaddy business email on Microsoft 365 connects here.
+- Zoho API console server-based client. Add redirect URI `${PUBLIC_BASE_URL}/oauth/zoho/callback` and scopes `ZohoMail.accounts.READ`, `ZohoMail.messages.READ`, and `ZohoMail.messages.CREATE`. Set `ZOHO_ACCOUNTS_DOMAIN` for the data center (default `accounts.zoho.com`).
+- Calendly personal access token per tenant from Calendly Integrations. No app registration is needed for a PAT. Owners can also paste just a booking link, which records bookings as pending.
+- Inbound email provider: Postmark inbound, Mailgun routes, or any provider that can POST JSON. Add an MX record for `INBOUND_EMAIL_DOMAIN` and point the webhook at `${PUBLIC_BASE_URL}/inbound/email/<provider>?secret=...` with `INBOUND_EMAIL_WEBHOOK_SECRET` set.
+- Yahoo, AOL, and iCloud need no app registration. Owners create app passwords and paste them on the connect page.
 
 ## Agent folder structure
 
@@ -148,6 +209,23 @@ Copy `.env.example` to `.env` and fill in values. No real secrets belong in the 
 | `TWILIO_ACCOUNT_SID` | Twilio account SID | none |
 | `TWILIO_AUTH_TOKEN` | Twilio auth token, also enables webhook signature checks | none |
 | `SIM_OUT` | Optional path for `pnpm simulate` transcript output | none |
+| `CONNECTORS_MODE` | `mock` or `live`. Mock selects the mock email and calendar connectors | `mock` |
+| `CREDENTIALS_ENCRYPTION_KEY` | 32 byte AES-256-GCM key for connector credentials, base64 or hex. Required in production | none |
+| `CONNECT_LINK_SECRET` | Secret used to sign hosted connect links and OAuth state | none |
+| `CONNECT_LINK_TTL_HOURS` | Connect link lifetime in hours | `168` |
+| `EMAIL_POLL_INTERVAL_SECONDS` | How often the worker polls connected inboxes | `60` |
+| `GOOGLE_OAUTH_CLIENT_ID` | Google OAuth client for Gmail and Google Calendar | none |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Google OAuth client secret | none |
+| `MICROSOFT_OAUTH_CLIENT_ID` | Microsoft Entra app client for Outlook and Microsoft 365 | none |
+| `MICROSOFT_OAUTH_CLIENT_SECRET` | Microsoft Entra client secret | none |
+| `MICROSOFT_OAUTH_TENANT` | Microsoft authority tenant, `common` supports work, school, and personal accounts | `common` |
+| `ZOHO_OAUTH_CLIENT_ID` | Zoho Mail OAuth client | none |
+| `ZOHO_OAUTH_CLIENT_SECRET` | Zoho Mail OAuth client secret | none |
+| `ZOHO_ACCOUNTS_DOMAIN` | Zoho accounts data center | `accounts.zoho.com` |
+| `INBOUND_EMAIL_DOMAIN` | Domain used for unique forwarding addresses | `inbound.example.com` |
+| `INBOUND_EMAIL_PROVIDER` | `auto`, `generic`, `postmark`, `mailgun`, or `raw` | `auto` |
+| `INBOUND_EMAIL_WEBHOOK_SECRET` | Shared secret for inbound email webhooks | none |
+| `CALENDLY_API_BASE` | Calendly API base URL | `https://api.calendly.com` |
 | `STRIPE_SECRET_KEY` | Not used yet | none |
 | `STRIPE_WEBHOOK_SECRET` | Not used yet | none |
 
@@ -166,6 +244,7 @@ pnpm typecheck
 pnpm test
 pnpm build
 pnpm simulate
+pnpm simulate:instant-reply
 ```
 
 `pnpm db:seed` is idempotent and creates two fake tenants:
@@ -192,6 +271,8 @@ PORT=3100 ADMIN_PASSWORD=dev pnpm start
 
 The simulator uses the real engine, queue, and database with the mock transport and the active inference router, and prints whether inference is mock or which real providers are active. At the start it deletes the simulated callers' prior tenant-scoped contacts, conversations, messages, bookings, and consent rows so each run starts fresh. Scenario 1 misses a call, qualifies a lead, books the appointment, and changes owner settings with a text command. Scenario 2 texts an emergency from a different caller and must end in `handoff` with an owner alert. The process exits non-zero unless scenario 1 ends in status `booked` with a booking row and scenario 2 ends in `handoff`. Run it with `INFERENCE_MODE=mock pnpm simulate` when you do not want real provider calls. Set `SIM_OUT=simulator-transcript.txt` to write both transcripts to a file.
 
+`pnpm simulate:instant-reply [tenantSlug]` (default `south-boston-electric`) runs the Instant Reply flow with mock connectors, mock transport, and mock inference. It turns Instant Reply on for the tenant, connects a mock Gmail inbox and mock Google Calendar, resets its own fake form leads, and then runs hot, qualified with SMS booking, junk, forwarding webhook, and a no-phone email reply. It prints a readable transcript and the weekly summary line. The process exits non-zero unless scenario 1 alerts the owner and texts the lead, scenario 2 ends booked with a calendar event id, scenario 3 sends nothing, and scenario 4 texts the forwarded lead. It is safe to run twice in a row because each run deletes only its own fake leads and inbound emails first. Set `SIM_OUT=instant-reply-transcript.txt` to write the transcript.
+
 ## Deploy on Replit
 
 1. Import the repository from GitHub.
@@ -207,7 +288,7 @@ No `.replit` file is needed.
 
 ## Dependencies
 
-Runtime dependencies: `express`, `pg`, `drizzle-orm`, `zod`, `react`, and `react-dom`.
+Runtime dependencies: `express`, `pg`, `drizzle-orm`, `zod`, `react`, and `react-dom`, plus `imapflow`, `mailparser`, and `nodemailer` for the IMAP and SMTP email connectors. The IMAP and SMTP packages are imported lazily so mock mode never opens a socket.
 
 Development dependencies: `typescript`, `tsx`, `esbuild`, `drizzle-kit`, `vite`, `@vitejs/plugin-react`, `tailwindcss`, `@tailwindcss/vite`, `@types/node`, `@types/express`, `@types/pg`, `@types/react`, and `@types/react-dom`.
 
@@ -219,7 +300,9 @@ The platform uses Node built-ins for tests (`node:test`, `node:assert`), HTTP (`
 - SMS: the mock transport records messages in memory and never calls Twilio.
 - Twilio signature verification is implemented, but webhook enforcement is skipped when `TWILIO_AUTH_TOKEN` is empty.
 - Twilio number provisioning and A2P registration are out of scope. No numbers are bought or provisioned.
-- Booking uses a tenant booking link. There is no calendar adapter or real availability check yet.
+- Booking supports the tenant booking link, Google Calendar, Outlook Calendar, and Calendly. In mock mode the calendar adapters use deterministic busy blocks and record created events.
+- Instant Reply email and calendar providers are mocked behind the same interfaces when `CONNECTORS_MODE=mock` or when provider credentials are missing. No provider API is called in tests or the simulators.
+- The hosted connect page and OAuth mock consent page run locally and can be clicked end to end without real provider accounts.
 - Follow-up and estimate-recovery are registered stubs. They are disabled by default, have a placeholder v1 prompt, and return no reply.
 - The admin Simulator runs the real engine and queue against the database, but always uses the mock transport and, unless configured otherwise, the mock inference provider.
 - Stripe keys are reserved in `.env.example` and are not used yet.
@@ -228,7 +311,7 @@ The platform uses Node built-ins for tests (`node:test`, `node:assert`), HTTP (`
 
 - Add Postgres row-level security policies as defense in depth behind the tenant-scoped repository.
 - Add Twilio subaccounts and A2P 10DLC automation per tenant.
-- Add calendar adapters for Google Calendar and Calendly so bookings can hold real slots.
+- Add more calendar adapters and provider certification for the restricted Gmail scopes.
 - Add Stripe billing and usage metering.
 - Add the Monday owner summary text with leads, bookings, and model cost.
 - Add a public onboarding form that creates a tenant from a niche template, provisions the number, and collects hours, services, booking link, owner mobiles, and handoff rules.

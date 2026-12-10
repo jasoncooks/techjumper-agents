@@ -110,6 +110,50 @@ export interface CreateInboundEmailInput {
 }
 
 export function tenantRepo(db: Database, tenantId: string) {
+  async function deleteContactRow(contact: ContactRow | null): Promise<void> {
+    const conversationRows = contact
+      ? await db
+          .select({ id: conversations.id })
+          .from(conversations)
+          .where(and(eq(conversations.tenantId, tenantId), eq(conversations.contactId, contact.id)))
+      : [];
+    const conversationIds = conversationRows.map((row) => row.id);
+
+    const jobRows = await db
+      .select({ id: jobs.id, payload: jobs.payload })
+      .from(jobs)
+      .where(eq(jobs.tenantId, tenantId));
+    const jobIds = jobRows
+      .filter((row) => {
+        if (conversationIds.includes(String(row.payload.conversationId ?? ""))) return true;
+        const identifiers = [row.payload.to, row.payload.from, row.payload.phone];
+        if (contact?.phone && identifiers.some((value) => value === contact.phone)) return true;
+        if (contact?.email && identifiers.some((value) => value === contact.email)) return true;
+        return false;
+      })
+      .map((row) => row.id);
+    if (jobIds.length > 0) {
+      await db.delete(jobs).where(and(eq(jobs.tenantId, tenantId), inArray(jobs.id, jobIds)));
+    }
+
+    if (!contact) return;
+    if (conversationIds.length > 0) {
+      await db
+        .delete(bookings)
+        .where(and(eq(bookings.tenantId, tenantId), inArray(bookings.conversationId, conversationIds)));
+      await db
+        .delete(messages)
+        .where(and(eq(messages.tenantId, tenantId), inArray(messages.conversationId, conversationIds)));
+      await db
+        .delete(conversations)
+        .where(and(eq(conversations.tenantId, tenantId), inArray(conversations.id, conversationIds)));
+    }
+    await db
+      .delete(consentEvents)
+      .where(and(eq(consentEvents.tenantId, tenantId), eq(consentEvents.contactId, contact.id)));
+    await db.delete(contacts).where(and(eq(contacts.tenantId, tenantId), eq(contacts.id, contact.id)));
+  }
+
   return {
     tenantId,
 
@@ -833,47 +877,16 @@ export function tenantRepo(db: Database, tenantId: string) {
         .from(contacts)
         .where(and(eq(contacts.tenantId, tenantId), eq(contacts.phone, phone)))
         .limit(1);
+      await deleteContactRow(contact ?? null);
+    },
 
-      const conversationRows = contact
-        ? await db
-            .select({ id: conversations.id })
-            .from(conversations)
-            .where(and(eq(conversations.tenantId, tenantId), eq(conversations.contactId, contact.id)))
-        : [];
-      const conversationIds = conversationRows.map((row) => row.id);
-
-      const jobRows = await db
-        .select({ id: jobs.id, payload: jobs.payload })
-        .from(jobs)
-        .where(eq(jobs.tenantId, tenantId));
-      const jobIds = jobRows
-        .filter((row) => {
-          if (conversationIds.includes(String(row.payload.conversationId ?? ""))) return true;
-          return [row.payload.to, row.payload.from, row.payload.phone].some(
-            (value) => typeof value === "string" && value === phone,
-          );
-        })
-        .map((row) => row.id);
-      if (jobIds.length > 0) {
-        await db.delete(jobs).where(and(eq(jobs.tenantId, tenantId), inArray(jobs.id, jobIds)));
-      }
-
-      if (!contact) return;
-      if (conversationIds.length > 0) {
-        await db
-          .delete(bookings)
-          .where(and(eq(bookings.tenantId, tenantId), inArray(bookings.conversationId, conversationIds)));
-        await db
-          .delete(messages)
-          .where(and(eq(messages.tenantId, tenantId), inArray(messages.conversationId, conversationIds)));
-        await db
-          .delete(conversations)
-          .where(and(eq(conversations.tenantId, tenantId), inArray(conversations.id, conversationIds)));
-      }
-      await db
-        .delete(consentEvents)
-        .where(and(eq(consentEvents.tenantId, tenantId), eq(consentEvents.contactId, contact.id)));
-      await db.delete(contacts).where(and(eq(contacts.tenantId, tenantId), eq(contacts.id, contact.id)));
+    async deleteContactByEmail(email: string): Promise<void> {
+      const [contact] = await db
+        .select()
+        .from(contacts)
+        .where(and(eq(contacts.tenantId, tenantId), eq(contacts.email, email.trim().toLowerCase())))
+        .limit(1);
+      await deleteContactRow(contact ?? null);
     },
 
     async clearRateLimitBuckets(): Promise<void> {

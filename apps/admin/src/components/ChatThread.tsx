@@ -40,13 +40,15 @@ export function ChatThread({
   empty,
   scrollRef,
   className,
+  intro,
 }: {
   messages: ThreadMessage[];
   empty?: ReactNode;
   scrollRef?: RefObject<HTMLDivElement | null>;
   className?: string;
+  intro?: ReactNode;
 }) {
-  if (messages.length === 0) {
+  if (messages.length === 0 && !intro) {
     return (
       <div ref={scrollRef} className={cn("flex-1 overflow-y-auto bg-gray-50", className)}>
         {empty}
@@ -56,6 +58,7 @@ export function ChatThread({
 
   return (
     <div ref={scrollRef} className={cn("flex-1 overflow-y-auto bg-gray-50 px-4 py-5 sm:px-5", className)}>
+      {intro}
       {messages.map((message, index) => {
         const previous = messages[index - 1];
         const showDate = !previous || !sameDay(previous.at, message.at);

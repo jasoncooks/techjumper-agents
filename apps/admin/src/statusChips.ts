@@ -17,6 +17,28 @@ export function bookingStatusChip(status: string): StatusChip {
   return { label, tone: status };
 }
 
+export function conversationChannelChip(channel: "sms" | "email" | null | undefined): StatusChip {
+  return channel === "email" ? { label: "Email", tone: "info" } : { label: "SMS", tone: "stub" };
+}
+
+export function conversationSourceChip(source: string | null | undefined): StatusChip | null {
+  if (!source) return null;
+  if (source === "form") return { label: "Form", tone: "active" };
+  return { label: humanize(source), tone: "stub" };
+}
+
+export function connectionStatusChip(status: string): StatusChip {
+  const tone =
+    status === "connected"
+      ? "live"
+      : status === "error"
+        ? "error"
+        : status === "pending"
+          ? "pending"
+          : "paused";
+  return { label: humanize(status), tone };
+}
+
 /**
  * The conversation status is the primary chip. A booking chip is added only
  * when it tells the admin something the conversation status does not, such as

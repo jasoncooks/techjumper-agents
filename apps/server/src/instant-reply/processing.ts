@@ -96,7 +96,12 @@ export async function getOfferedSlots(
 
 function needSummary(lead: ExtractedLead): string {
   const first = lead.requestText.split(/\n/).find((line) => line.trim()) ?? lead.requestText;
-  return truncate(first, 90);
+  return truncate(first.trim().replace(/[.!?\s]+$/, ""), 90);
+}
+
+function firstName(lead: ExtractedLead): string {
+  const first = lead.name?.trim().split(/\s+/)[0];
+  return first ? ` ${first}` : "";
 }
 
 export function composeSmsReply(input: {
@@ -110,12 +115,11 @@ export function composeSmsReply(input: {
   bookingLink?: string;
 }): string {
   const business = input.tenant.businessName;
-  const name = input.lead.name ? ` ${input.lead.name}` : "";
+  const name = firstName(input.lead);
   if (input.bucket === "unclear") {
     return `${business}: Hi${name}, thanks for reaching out. What service do you need and what is the service address? Reply STOP to opt out.`;
   }
-  const answer = input.bucket === "hot" ? "We can get someone out today." : "We can help with that.";
-  const need = needSummary(input.lead);
+  const answer = input.bucket === "hot" ? "Sorry you are dealing with that. We want to get you taken care of quickly." : "We can help with that.";
   let times: string;
   if (input.offered.length > 0) {
     const numbers = input.offered.map((_slot, index) => index + 1).join(", ");
@@ -127,7 +131,7 @@ export function composeSmsReply(input: {
   } else {
     times = "What day and time works for you?";
   }
-  return `${business}: Hi${name}, thanks for reaching out about ${need}. ${answer} ${times} Reply STOP to opt out.`;
+  return `${business}: Hi${name}, thanks for reaching out. ${answer} ${times} Reply STOP to opt out.`;
 }
 
 export function composeEmailReply(input: {
@@ -141,7 +145,7 @@ export function composeEmailReply(input: {
   bookingLink?: string;
 }): string {
   const business = input.tenant.businessName;
-  const name = input.lead.name ?? "there";
+  const name = firstName(input.lead).trim() || "there";
   if (input.bucket === "unclear") {
     return `Hi ${name},\n\nThanks for reaching out to ${business}. What service do you need and what is the service address?\n\nThanks,\n${business}`;
   }
@@ -156,7 +160,7 @@ export function composeEmailReply(input: {
   } else {
     times = "What day and time works for you?";
   }
-  return `Hi ${name},\n\nThanks for reaching out to ${business}. We can help with ${need}.\n\n${times}\n\nThanks,\n${business}`;
+  return `Hi ${name},\n\nThanks for reaching out to ${business}. We got your request ("${need}") and we can help.\n\n${times}\n\nThanks,\n${business}`;
 }
 
 export function hotOwnerAlert(input: {
@@ -168,7 +172,7 @@ export function hotOwnerAlert(input: {
   const who = input.lead.name ?? "New lead";
   const contact = input.identifier;
   return truncate(
-    `[Hot form lead] ${who} (${contact}): ${input.need}. I texted them ${input.slotsOffered} time${input.slotsOffered === 1 ? "" : "s"} to pick. Reply 'take over ${contact}' to step in.`,
+    `[Hot form lead] ${who} (${contact}): ${input.need}. ${input.slotsOffered > 0 ? `I texted them ${input.slotsOffered} open time${input.slotsOffered === 1 ? "" : "s"} to pick from.` : "I texted them asking for a good time."} Reply 'take over ${contact}' to step in.`,
     320,
   );
 }

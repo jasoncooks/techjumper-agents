@@ -1,7 +1,7 @@
 import express, { type Router } from "express";
 import { sql } from "drizzle-orm";
 import { getNicheTemplate, renderInstantReplySummaryLine, tenantConfigSchema } from "@tj/core";
-import { bookings, conversations, eventLogs, jobs, phoneNumbers, tenantRepo } from "@tj/db";
+import { bookings, conversations, eventLogs, inboundEmails, jobs, phoneNumbers, tenantRepo } from "@tj/db";
 import { listAgents } from "@tj/registry";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { createAdminToken, passwordMatches, requireAdmin } from "./auth.js";
@@ -9,6 +9,7 @@ import { runSimulation } from "../simulator.js";
 import { createConnectLink } from "../connect/tokens.js";
 import { ensureForwardingConnection } from "../instant-reply/email-ingest.js";
 import { countInstantReply } from "../instant-reply/summary.js";
+import { INBOUND_EMAIL_SAMPLES, runInboundEmailSimulation, type InboundEmailSample } from "../instant-reply/simulate.js";
 import { enqueueSend } from "../engine/send.js";
 import type { ServerDeps } from "../engine/types.js";
 
@@ -213,6 +214,8 @@ export function adminRouter(deps: ServerDeps): Router {
     const result = await deps.db.execute<{
       id: string;
       status: string;
+      channel: "sms" | "email";
+      source: string | null;
       current_agent: string | null;
       owner_takeover: boolean;
       fields: Record<string, unknown>;
@@ -223,7 +226,7 @@ export function adminRouter(deps: ServerDeps): Router {
       message_count: number;
       booking_status: string | null;
     }>(sql`
-      select c.id, c.status, c.current_agent, c.owner_takeover, c.fields, c.last_message_at, c.created_at,
+      select c.id, c.status, c.channel, c.source, c.current_agent, c.owner_takeover, c.fields, c.last_message_at, c.created_at,
         ct.phone, ct.name,
         (select count(*)::int from messages m where m.conversation_id = c.id) as message_count,
         (select b.status from bookings b where b.conversation_id = c.id order by b.created_at desc limit 1) as booking_status
@@ -239,6 +242,8 @@ export function adminRouter(deps: ServerDeps): Router {
       result.rows.map((row) => ({
         id: row.id,
         status: row.status,
+        channel: row.channel,
+        source: row.source,
         currentAgent: row.current_agent,
         ownerTakeover: row.owner_takeover,
         fields: row.fields,
@@ -281,7 +286,24 @@ export function adminRouter(deps: ServerDeps): Router {
       .from(bookings)
       .where(and(eq(bookings.tenantId, conversation.tenantId), eq(bookings.conversationId, conversation.id)))
       .orderBy(desc(bookings.createdAt));
-    res.json({ conversation, contact, messages: messageRows, booking: bookingRows[0] ?? null });
+    const [formEmailRow] = await deps.db
+      .select()
+      .from(inboundEmails)
+      .where(and(eq(inboundEmails.tenantId, conversation.tenantId), eq(inboundEmails.conversationId, conversation.id)))
+      .orderBy(desc(inboundEmails.receivedAt))
+      .limit(1);
+    const formEmail = formEmailRow
+      ? {
+          id: formEmailRow.id,
+          fromEmail: formEmailRow.fromEmail,
+          fromName: formEmailRow.fromName,
+          replyTo: formEmailRow.replyTo,
+          subject: formEmailRow.subject,
+          bodyText: formEmailRow.bodyText,
+          receivedAt: formEmailRow.receivedAt,
+        }
+      : null;
+    res.json({ conversation, contact, messages: messageRows, booking: bookingRows[0] ?? null, formEmail });
   });
 
   router.get("/tenant/:id/connections", async (req, res) => {
@@ -457,6 +479,39 @@ export function adminRouter(deps: ServerDeps): Router {
         phone: typeof req.body?.phone === "string" ? req.body.phone : "+16175550123",
         body: typeof req.body?.body === "string" ? req.body.body : undefined,
         owner: Boolean(req.body?.owner),
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  router.post("/simulate/inbound-email", async (req, res) => {
+    if (!deps.env.ENABLE_SIMULATOR) {
+      res.status(404).json({ error: "simulator disabled" });
+      return;
+    }
+    const rawSample = typeof req.body?.sample === "string" ? req.body.sample : "hot";
+    const sample = INBOUND_EMAIL_SAMPLES.includes(rawSample as InboundEmailSample)
+      ? (rawSample as InboundEmailSample)
+      : null;
+    if (!sample) {
+      res.status(400).json({ error: `sample must be one of ${INBOUND_EMAIL_SAMPLES.join(", ")}` });
+      return;
+    }
+    const customBody = typeof req.body?.body === "string" ? req.body.body.trim() : "";
+    if (sample === "custom" && !customBody) {
+      res.status(400).json({ error: "custom sample requires a body" });
+      return;
+    }
+    try {
+      const result = await runInboundEmailSimulation(deps, {
+        tenantSlug: typeof req.body?.tenantSlug === "string" ? req.body.tenantSlug : "south-boston-electric",
+        sample,
+        ...(typeof req.body?.from === "string" ? { from: req.body.from } : {}),
+        ...(typeof req.body?.fromName === "string" ? { fromName: req.body.fromName } : {}),
+        ...(typeof req.body?.subject === "string" ? { subject: req.body.subject } : {}),
+        ...(sample === "custom" ? { body: customBody } : {}),
       });
       res.json(result);
     } catch (error) {

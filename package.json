@@ -16,7 +16,8 @@
     "db:seed": "tsx packages/db/src/seed.ts",
     "test": "tsx --test --test-concurrency=1 $(find packages agents apps -name '*.test.ts' -not -path '*/node_modules/*')",
     "typecheck": "tsc --noEmit",
-    "simulate": "tsx apps/server/src/simulate.ts"
+    "simulate": "tsx apps/server/src/simulate.ts",
+    "simulate:instant-reply": "tsx apps/server/src/simulate-instant-reply.ts"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
