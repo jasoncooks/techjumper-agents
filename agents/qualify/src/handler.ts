@@ -7,6 +7,7 @@ import {
   missingRequiredFields,
   nextQualifyingQuestion,
   pickPriceRange,
+  requiredLeadFields,
   type AgentContext,
   type AgentResult,
   type LeadExtraction,
@@ -112,7 +113,8 @@ export async function handle(ctx: AgentContext): Promise<AgentResult> {
     }
   }
 
-  const missing = missingRequiredFields(fields);
+  const required = requiredLeadFields(ctx.config);
+  const missing = missingRequiredFields(fields, required);
   if (missing.length === 0) {
     const name = typeof fields.name === "string" ? fields.name : "";
     const reply = name
@@ -131,7 +133,7 @@ export async function handle(ctx: AgentContext): Promise<AgentResult> {
   const fallbackQuestion = question?.prompt ?? "How can we help?";
   const reply = await askQuestion(ctx, field, fallbackQuestion);
 
-  const captured = countCapturedLeadFields(fields);
+  const captured = countCapturedLeadFields(fields, required);
   let ownerAlert: AgentResult["ownerAlert"] = null;
   if (captured >= 2 && !fields.ownerAlerted) {
     fields = { ...fields, ownerAlerted: true };

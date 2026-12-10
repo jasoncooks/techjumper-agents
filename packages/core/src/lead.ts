@@ -23,15 +23,22 @@ export function mergeLeadFields(current: LeadFields, update: Partial<LeadFields>
   return merged;
 }
 
-export function missingRequiredFields(fields: LeadFields): QualifyingField[] {
-  return REQUIRED_LEAD_FIELDS.filter((field) => {
+export function requiredLeadFields(config: TenantConfig): QualifyingField[] {
+  return getNicheTemplate(config.niche).requiredFields;
+}
+
+export function missingRequiredFields(
+  fields: LeadFields,
+  required: QualifyingField[] = REQUIRED_LEAD_FIELDS,
+): QualifyingField[] {
+  return required.filter((field) => {
     const value = fields[field];
     return typeof value !== "string" || value.trim() === "";
   });
 }
 
 export function nextQualifyingQuestion(config: TenantConfig, fields: LeadFields): QualifyingQuestion | null {
-  const missing = new Set(missingRequiredFields(fields));
+  const missing = new Set(missingRequiredFields(fields, requiredLeadFields(config)));
   const questions = getNicheTemplate(config.niche).qualifyingQuestions;
   return questions.find((question) => missing.has(question.field)) ?? null;
 }
@@ -60,8 +67,11 @@ export function pickPriceRange(config: TenantConfig, body: string): string | nul
   return null;
 }
 
-export function countCapturedLeadFields(fields: LeadFields): number {
-  return REQUIRED_LEAD_FIELDS.filter((field) => {
+export function countCapturedLeadFields(
+  fields: LeadFields,
+  required: QualifyingField[] = REQUIRED_LEAD_FIELDS,
+): number {
+  return required.filter((field) => {
     const value = fields[field];
     return typeof value === "string" && value.trim() !== "";
   }).length;

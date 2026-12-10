@@ -3,7 +3,7 @@ import { createDb, runMigrations, tenantRepo } from "@tj/db";
 import { MockTransport } from "@tj/messaging";
 import { buildRouter } from "./providers.js";
 import { loadEnv, requireDatabaseUrl } from "./env.js";
-import { findTenantBySlug, modelCallSummary, runSimulation } from "./simulator.js";
+import { findTenantBySlug, leadScripts, modelCallSummary, runSimulation } from "./simulator.js";
 import type { ServerDeps } from "./engine/types.js";
 
 const MAIN_PHONE = "+16175550123";
@@ -89,15 +89,11 @@ async function main(): Promise<void> {
     record(`Inference mode: ${inferenceMode}`);
     record("Reset prior simulated caller data for this tenant.");
 
+    const script = leadScripts[tenant.niche];
+
     record("");
     record("=== Scenario 1: normal service request ===");
-    const mainSteps = [
-      { kind: "missed_call" as const, phone: MAIN_PHONE, body: undefined },
-      { kind: "sms" as const, phone: MAIN_PHONE, body: "Hi, two outlets in my kitchen stopped working" },
-      { kind: "sms" as const, phone: MAIN_PHONE, body: "I'm Dana, 123 Dorchester St, South Boston" },
-      { kind: "sms" as const, phone: MAIN_PHONE, body: "it's pretty urgent, today if possible" },
-      { kind: "sms" as const, phone: MAIN_PHONE, body: "tomorrow at 9am works" },
-    ];
+    const mainSteps = script.scenario1.map((step) => ({ ...step, phone: MAIN_PHONE }));
 
     let mainConversationId: string | null = null;
     for (const step of mainSteps) {
@@ -135,7 +131,7 @@ async function main(): Promise<void> {
       tenantSlug: slug,
       kind: "sms",
       phone: EMERGENCY_PHONE,
-      body: "my panel is sparking and smells like burning",
+      body: script.emergency,
     });
     emergencyConversationId = emergency.conversationId;
     printNew(emergency.transcript);

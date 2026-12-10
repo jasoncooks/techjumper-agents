@@ -20,6 +20,7 @@ export interface NicheTemplate {
   defaultServices: string[];
   tone: string;
   hours: Hours;
+  requiredFields: QualifyingField[];
   qualifyingQuestions: QualifyingQuestion[];
   urgencyRules: string[];
   emergencyKeywords: string[];
@@ -55,6 +56,7 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
       sat: { open: "08:00", close: "14:00" },
       sun: { closed: true },
     },
+    requiredFields: ["need", "address", "urgency", "name"],
     qualifyingQuestions: [
       { field: "need", prompt: "What electrical problem can we help with?" },
       { field: "address", prompt: "What is the service address?" },
@@ -104,11 +106,10 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
       sat: { open: "09:00", close: "15:00" },
       sun: { closed: true },
     },
+    requiredFields: ["need", "name"],
     qualifyingQuestions: [
       { field: "need", prompt: "What grooming service does your dog need?" },
       { field: "name", prompt: "What is your name and your dog's name?" },
-      { field: "address", prompt: "What is your pick-up area or address?" },
-      { field: "urgency", prompt: "How soon would you like an appointment?" },
       { field: "preferredTime", prompt: "What day and time works best?" },
     ],
     urgencyRules: [
@@ -148,6 +149,7 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
       sat: { open: "08:00", close: "13:00" },
       sun: { closed: true },
     },
+    requiredFields: ["need", "address", "urgency", "name"],
     qualifyingQuestions: [
       { field: "need", prompt: "What is the vehicle doing, and what service do you need?" },
       { field: "address", prompt: "Where is the vehicle located?" },
@@ -192,6 +194,7 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
       sat: { open: "09:00", close: "13:00" },
       sun: { closed: true },
     },
+    requiredFields: ["need", "address", "urgency", "name"],
     qualifyingQuestions: [
       { field: "need", prompt: "What project or repair can we help with?" },
       { field: "address", prompt: "What is the project address?" },
