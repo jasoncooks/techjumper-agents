@@ -1,11 +1,16 @@
 import express, { type Router } from "express";
 import { sql } from "drizzle-orm";
-import { getNicheTemplate, tenantConfigSchema } from "@tj/core";
-import { bookings, conversations, eventLogs, jobs, phoneNumbers, tenantRepo } from "@tj/db";
+import { getNicheTemplate, renderInstantReplySummaryLine, tenantConfigSchema } from "@tj/core";
+import { bookings, conversations, eventLogs, inboundEmails, jobs, phoneNumbers, tenantRepo } from "@tj/db";
 import { listAgents } from "@tj/registry";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { createAdminToken, passwordMatches, requireAdmin } from "./auth.js";
 import { runSimulation } from "../simulator.js";
+import { createConnectLink } from "../connect/tokens.js";
+import { ensureForwardingConnection } from "../instant-reply/email-ingest.js";
+import { countInstantReply } from "../instant-reply/summary.js";
+import { INBOUND_EMAIL_SAMPLES, runInboundEmailSimulation, type InboundEmailSample } from "../instant-reply/simulate.js";
+import { enqueueSend } from "../engine/send.js";
 import type { ServerDeps } from "../engine/types.js";
 
 function manifestView(agentId: string) {
@@ -88,6 +93,22 @@ export function adminRouter(deps: ServerDeps): Router {
     const agentMap = new Map(agentRows.map((row) => [row.agentId, row]));
     const template = getNicheTemplate(tenant.niche);
     const numbers = await deps.db.select().from(phoneNumbers).where(eq(phoneNumbers.tenantId, tenant.id));
+    const countsResult = await deps.db.execute<{
+      lead_count: number;
+      booking_count: number;
+      opted_out_count: number;
+    }>(sql`
+      select
+        (select count(*)::int from contacts c
+          where c.tenant_id = t.id and not (c.phone = any(t.owner_mobiles))) as lead_count,
+        (select count(*)::int from bookings b where b.tenant_id = t.id) as booking_count,
+        (select count(*)::int from contacts c
+          where c.tenant_id = t.id and c.opted_out = true and not (c.phone = any(t.owner_mobiles))) as opted_out_count
+      from tenants t
+      where t.id = ${tenant.id}
+    `);
+    const counts = countsResult.rows[0];
+
     const agents = listAgents().map((agent) => {
       const row = agentMap.get(agent.manifest.id);
       return {
@@ -104,7 +125,17 @@ export function adminRouter(deps: ServerDeps): Router {
         promptVersion: row?.promptVersion ?? null,
       };
     });
-    res.json({ tenant, config: configRow, agents, numbers });
+    res.json({
+      tenant,
+      config: configRow,
+      agents,
+      numbers,
+      counts: {
+        leadCount: Number(counts?.lead_count ?? 0),
+        bookingCount: Number(counts?.booking_count ?? 0),
+        optedOutCount: Number(counts?.opted_out_count ?? 0),
+      },
+    });
   });
 
   router.patch("/tenant/:id/config", async (req, res) => {
@@ -154,6 +185,9 @@ export function adminRouter(deps: ServerDeps): Router {
       ...(settings === undefined ? {} : { settings }),
       ...(typeof req.body?.promptVersion === "string" ? { promptVersion: req.body.promptVersion } : {}),
     });
+    if (agentId === "instant-reply" && enabled) {
+      await ensureForwardingConnection(repo, tenant, deps.env.INBOUND_EMAIL_DOMAIN);
+    }
     await repo.addAudit("admin", "agent.update", before, row);
     res.json(row);
   });
@@ -180,6 +214,8 @@ export function adminRouter(deps: ServerDeps): Router {
     const result = await deps.db.execute<{
       id: string;
       status: string;
+      channel: "sms" | "email";
+      source: string | null;
       current_agent: string | null;
       owner_takeover: boolean;
       fields: Record<string, unknown>;
@@ -190,7 +226,7 @@ export function adminRouter(deps: ServerDeps): Router {
       message_count: number;
       booking_status: string | null;
     }>(sql`
-      select c.id, c.status, c.current_agent, c.owner_takeover, c.fields, c.last_message_at, c.created_at,
+      select c.id, c.status, c.channel, c.source, c.current_agent, c.owner_takeover, c.fields, c.last_message_at, c.created_at,
         ct.phone, ct.name,
         (select count(*)::int from messages m where m.conversation_id = c.id) as message_count,
         (select b.status from bookings b where b.conversation_id = c.id order by b.created_at desc limit 1) as booking_status
@@ -206,6 +242,8 @@ export function adminRouter(deps: ServerDeps): Router {
       result.rows.map((row) => ({
         id: row.id,
         status: row.status,
+        channel: row.channel,
+        source: row.source,
         currentAgent: row.current_agent,
         ownerTakeover: row.owner_takeover,
         fields: row.fields,
@@ -248,7 +286,157 @@ export function adminRouter(deps: ServerDeps): Router {
       .from(bookings)
       .where(and(eq(bookings.tenantId, conversation.tenantId), eq(bookings.conversationId, conversation.id)))
       .orderBy(desc(bookings.createdAt));
-    res.json({ conversation, contact, messages: messageRows, booking: bookingRows[0] ?? null });
+    const [formEmailRow] = await deps.db
+      .select()
+      .from(inboundEmails)
+      .where(and(eq(inboundEmails.tenantId, conversation.tenantId), eq(inboundEmails.conversationId, conversation.id)))
+      .orderBy(desc(inboundEmails.receivedAt))
+      .limit(1);
+    const formEmail = formEmailRow
+      ? {
+          id: formEmailRow.id,
+          fromEmail: formEmailRow.fromEmail,
+          fromName: formEmailRow.fromName,
+          replyTo: formEmailRow.replyTo,
+          subject: formEmailRow.subject,
+          bodyText: formEmailRow.bodyText,
+          receivedAt: formEmailRow.receivedAt,
+        }
+      : null;
+    res.json({ conversation, contact, messages: messageRows, booking: bookingRows[0] ?? null, formEmail });
+  });
+
+  router.get("/tenant/:id/connections", async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    await ensureForwardingConnection(repo, tenant, deps.env.INBOUND_EMAIL_DOMAIN);
+    const [emailRows, calendarRows] = await Promise.all([repo.listEmailConnections(), repo.listCalendarConnections()]);
+    const forwarding = emailRows.find((row) => row.provider === "forwarding");
+    res.json({
+      email: emailRows.map((row) => ({
+        id: row.id,
+        provider: row.provider,
+        status: row.status,
+        accountEmail: row.accountEmail,
+        inboundAddress: row.inboundAddress,
+        scopes: row.scopes,
+        lastSyncAt: row.lastSyncAt,
+        lastError: row.lastError,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      })),
+      calendar: calendarRows.map((row) => ({
+        id: row.id,
+        provider: row.provider,
+        status: row.status,
+        accountEmail: row.accountEmail,
+        scopes: row.scopes,
+        settings: row.settings,
+        lastSyncAt: row.lastSyncAt,
+        lastError: row.lastError,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      })),
+      forwardingAddress: forwarding?.inboundAddress ?? null,
+    });
+  });
+
+  router.post("/tenant/:id/connections/:kind/:provider/disconnect", async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    const kind = req.params.kind;
+    const provider = req.params.provider ?? "";
+    if (kind === "email") {
+      const connection = (await repo.listEmailConnections()).find((row) => row.provider === provider);
+      if (!connection) {
+        res.status(404).json({ error: "connection not found" });
+        return;
+      }
+      const updated = await repo.updateEmailConnection(connection.id, {
+        status: "disconnected",
+        encryptedCredentials: null,
+        lastError: null,
+      });
+      res.json(updated);
+      return;
+    }
+    if (kind === "calendar") {
+      const connection = (await repo.listCalendarConnections()).find((row) => row.provider === provider);
+      if (!connection) {
+        res.status(404).json({ error: "connection not found" });
+        return;
+      }
+      const updated = await repo.updateCalendarConnection(connection.id, {
+        status: "disconnected",
+        encryptedCredentials: null,
+        lastError: null,
+      });
+      res.json(updated);
+      return;
+    }
+    res.status(400).json({ error: "kind must be email or calendar" });
+  });
+
+  router.get("/tenant/:id/instant-reply/summary", async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    const to = typeof req.query.to === "string" ? new Date(req.query.to) : new Date();
+    const from = typeof req.query.from === "string" ? new Date(req.query.from) : new Date(to.getTime() - 7 * 24 * 60 * 60 * 1000);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      res.status(400).json({ error: "from and to must be dates" });
+      return;
+    }
+    const counts = await countInstantReply(deps.db, tenant.id, from, to);
+    res.json({ from, to, counts, line: renderInstantReplySummaryLine(counts) });
+  });
+
+  router.post("/tenant/:id/connect-link", async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    const link = createConnectLink(deps.env, tenant);
+    res.json(link);
+  });
+
+  router.post("/tenant/:id/connect-link/send", async (req, res) => {
+    const repo = tenantRepo(deps.db, req.params.id ?? "");
+    const tenant = await repo.getTenant();
+    if (!tenant) {
+      res.status(404).json({ error: "tenant not found" });
+      return;
+    }
+    if (tenant.ownerMobiles.length === 0) {
+      res.status(400).json({ error: "tenant has no owner mobiles" });
+      return;
+    }
+    const link = createConnectLink(deps.env, tenant);
+    for (const mobile of tenant.ownerMobiles) {
+      await enqueueSend(deps, {
+        tenantId: tenant.id,
+        to: mobile,
+        body: `Connect your email so we can answer web leads in seconds: ${link.url}`,
+        kind: "owner",
+        recordMessage: false,
+        sender: "system",
+        idempotencyKey: `connect-link:${tenant.id}:${link.expiresAt.getTime()}:${mobile}`,
+      });
+    }
+    res.json({ sent: true, url: link.url, expiresAt: link.expiresAt });
   });
 
   router.get("/events", async (req, res) => {
@@ -291,6 +479,39 @@ export function adminRouter(deps: ServerDeps): Router {
         phone: typeof req.body?.phone === "string" ? req.body.phone : "+16175550123",
         body: typeof req.body?.body === "string" ? req.body.body : undefined,
         owner: Boolean(req.body?.owner),
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  router.post("/simulate/inbound-email", async (req, res) => {
+    if (!deps.env.ENABLE_SIMULATOR) {
+      res.status(404).json({ error: "simulator disabled" });
+      return;
+    }
+    const rawSample = typeof req.body?.sample === "string" ? req.body.sample : "hot";
+    const sample = INBOUND_EMAIL_SAMPLES.includes(rawSample as InboundEmailSample)
+      ? (rawSample as InboundEmailSample)
+      : null;
+    if (!sample) {
+      res.status(400).json({ error: `sample must be one of ${INBOUND_EMAIL_SAMPLES.join(", ")}` });
+      return;
+    }
+    const customBody = typeof req.body?.body === "string" ? req.body.body.trim() : "";
+    if (sample === "custom" && !customBody) {
+      res.status(400).json({ error: "custom sample requires a body" });
+      return;
+    }
+    try {
+      const result = await runInboundEmailSimulation(deps, {
+        tenantSlug: typeof req.body?.tenantSlug === "string" ? req.body.tenantSlug : "south-boston-electric",
+        sample,
+        ...(typeof req.body?.from === "string" ? { from: req.body.from } : {}),
+        ...(typeof req.body?.fromName === "string" ? { fromName: req.body.fromName } : {}),
+        ...(typeof req.body?.subject === "string" ? { subject: req.body.subject } : {}),
+        ...(sample === "custom" ? { body: customBody } : {}),
       });
       res.json(result);
     } catch (error) {

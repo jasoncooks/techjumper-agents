@@ -46,7 +46,7 @@ export interface AgentManifest {
   settingsSchema: ZodTypeAny;
   defaultSettings: unknown;
   requiredTools: string[];
-  channels: ("sms" | "voice" | "form")[];
+  channels: ("sms" | "voice" | "form" | "email")[];
   stub?: boolean;
 }
 

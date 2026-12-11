@@ -33,6 +33,23 @@ export const envSchema = z.object({
   SIM_OUT: z.string().optional(),
   STRIPE_SECRET_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
+  CONNECTORS_MODE: z.string().default("mock"),
+  CREDENTIALS_ENCRYPTION_KEY: z.string().optional(),
+  CONNECT_LINK_SECRET: z.string().optional(),
+  CONNECT_LINK_TTL_HOURS: z.coerce.number().int().positive().default(168),
+  EMAIL_POLL_INTERVAL_SECONDS: z.coerce.number().int().positive().default(60),
+  GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
+  GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
+  MICROSOFT_OAUTH_CLIENT_ID: z.string().optional(),
+  MICROSOFT_OAUTH_CLIENT_SECRET: z.string().optional(),
+  MICROSOFT_OAUTH_TENANT: z.string().default("common"),
+  ZOHO_OAUTH_CLIENT_ID: z.string().optional(),
+  ZOHO_OAUTH_CLIENT_SECRET: z.string().optional(),
+  ZOHO_ACCOUNTS_DOMAIN: z.string().default("accounts.zoho.com"),
+  INBOUND_EMAIL_DOMAIN: z.string().default("inbound.example.com"),
+  INBOUND_EMAIL_PROVIDER: z.string().default("auto"),
+  INBOUND_EMAIL_WEBHOOK_SECRET: z.string().optional(),
+  CALENDLY_API_BASE: z.string().default("https://api.calendly.com"),
 });
 
 export type Env = z.infer<typeof envSchema>;

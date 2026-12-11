@@ -79,16 +79,25 @@ export interface AgentView {
   promptVersion: string | null;
 }
 
+export interface TenantCounts {
+  leadCount: number;
+  bookingCount: number;
+  optedOutCount: number;
+}
+
 export interface TenantDetail {
   tenant: Tenant;
   config: ConfigRow | null;
   agents: AgentView[];
   numbers: PhoneNumber[];
+  counts?: TenantCounts;
 }
 
 export interface ConversationSummary {
   id: string;
   status: string;
+  channel: "sms" | "email";
+  source: string | null;
   currentAgent: string | null;
   ownerTakeover: boolean;
   fields: Record<string, unknown>;
@@ -142,6 +151,8 @@ export interface ConversationRow {
   tenantId: string;
   contactId: string;
   status: string;
+  channel: "sms" | "email";
+  source: string | null;
   currentAgent: string | null;
   fields: Record<string, unknown>;
   ownerTakeover: boolean;
@@ -165,6 +176,17 @@ export interface ConversationDetail {
   contact: Contact | null;
   messages: Message[];
   booking: Booking | null;
+  formEmail: FormEmail | null;
+}
+
+export interface FormEmail {
+  id: string;
+  fromEmail: string;
+  fromName: string | null;
+  replyTo: string | null;
+  subject: string;
+  bodyText: string;
+  receivedAt: string;
 }
 
 export interface EventLog {
@@ -223,4 +245,70 @@ export interface SimulationResult {
   transcript: SimulationMessage[];
   status: string | null;
   booking: Booking | null;
+}
+
+export interface EmailConnectionView {
+  id: string;
+  provider: string;
+  status: string;
+  accountEmail: string | null;
+  inboundAddress: string | null;
+  scopes: string[];
+  lastSyncAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CalendarConnectionView {
+  id: string;
+  provider: string;
+  status: string;
+  accountEmail: string | null;
+  scopes: string[];
+  settings: Record<string, unknown>;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ConnectionsResponse {
+  email: EmailConnectionView[];
+  calendar: CalendarConnectionView[];
+  forwardingAddress: string | null;
+}
+
+export interface InstantReplyCounts {
+  formLeads: number;
+  replied: number;
+  booked: number;
+  junk: number;
+  hot: number;
+  medianReplySeconds: number | null;
+}
+
+export interface InstantReplySummary {
+  from: string;
+  to: string;
+  counts: InstantReplyCounts;
+  line: string;
+}
+
+export type InboundEmailSample = "hot" | "qualified" | "junk" | "forwarded" | "custom";
+
+export interface InboundEmailSimulationResult {
+  tenant: Tenant;
+  sample: InboundEmailSample;
+  inboundEmailId: string;
+  bucket: string | null;
+  status: string;
+  reason: string | null;
+  conversationId: string | null;
+  transcript: SimulationMessage[];
+  booking: Booking | null;
+  sends: Array<{ to: string; body: string; owner: boolean }>;
+  ownerAlerts: string[];
+  leadSends: string[];
+  emailReplies: string[];
 }

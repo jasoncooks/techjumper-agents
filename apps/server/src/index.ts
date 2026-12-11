@@ -1,14 +1,17 @@
 import { createDb, runMigrations } from "@tj/db";
 import { startWorker } from "@tj/queue";
+import { assertEncryptionKeyConfigured } from "@tj/connectors";
 import { createApp } from "./app.js";
 import { loadEnv, requireDatabaseUrl } from "./env.js";
 import { buildRouter, buildTransport } from "./providers.js";
 import { createJobHandlers } from "./engine/handlers.js";
+import { scheduleEmailPolls } from "./instant-reply/poll.js";
 import type { ServerDeps } from "./engine/types.js";
 import type { RunningWorker } from "@tj/queue";
 
 async function main(): Promise<void> {
   const env = loadEnv();
+  assertEncryptionKeyConfigured();
   const databaseUrl = requireDatabaseUrl(env);
   const { db, pool } = createDb(databaseUrl);
 
@@ -34,8 +37,18 @@ async function main(): Promise<void> {
     console.log(`queue worker started as ${worker.workerId}`);
   }
 
+  const pollTimer = setInterval(() => {
+    scheduleEmailPolls(deps).catch((error) => {
+      console.error("email poll scheduling failed", error);
+    });
+  }, env.EMAIL_POLL_INTERVAL_SECONDS * 1000);
+  scheduleEmailPolls(deps).catch((error) => {
+    console.error("email poll scheduling failed", error);
+  });
+
   const shutdown = async (signal: string) => {
     console.log(`received ${signal}, shutting down`);
+    clearInterval(pollTimer);
     if (worker) await worker.stop();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await pool.end();

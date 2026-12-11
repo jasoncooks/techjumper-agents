@@ -1,0 +1,9 @@
+Instant Reply agent
+
+Adapted from the speed-to-lead skill in Anthropic's knowledge-work-plugins small-business plugin:
+https://github.com/anthropics/knowledge-work-plugins
+
+Licensed under the Apache License, Version 2.0. A copy of the Apache-2.0 license text is available at:
+https://www.apache.org/licenses/LICENSE-2.0
+
+Changes: runs automatically on the TechJumper platform, replies by SMS with calendar slots, routes hot leads to the owner by text.

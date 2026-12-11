@@ -4,10 +4,13 @@ import type { Database } from "./schema.js";
 import {
   auditLog,
   bookings,
+  calendarConnections,
   consentEvents,
   contacts,
   conversations,
+  emailConnections,
   eventLogs,
+  inboundEmails,
   jobs,
   messages,
   modelCalls,
@@ -25,6 +28,9 @@ export type ConversationRow = typeof conversations.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type OwnerMessageRow = typeof ownerMessages.$inferSelect;
 export type BookingRow = typeof bookings.$inferSelect;
+export type EmailConnectionRow = typeof emailConnections.$inferSelect;
+export type CalendarConnectionRow = typeof calendarConnections.$inferSelect;
+export type InboundEmailRow = typeof inboundEmails.$inferSelect;
 
 export interface CreateMessageInput {
   conversationId: string;
@@ -58,13 +64,96 @@ export interface CreateBookingInput {
 
 export interface ConversationPatch {
   status?: "active" | "handoff" | "booked" | "closed";
+  channel?: "sms" | "email";
+  source?: "missed_call" | "sms" | "form" | "email" | null;
   currentAgent?: string | null;
   fields?: Record<string, unknown>;
   ownerTakeover?: boolean;
   lastMessageAt?: Date | null;
 }
 
+export interface UpsertEmailConnectionInput {
+  provider: EmailConnectionRow["provider"];
+  status?: EmailConnectionRow["status"];
+  accountEmail?: string | null;
+  inboundAddress?: string | null;
+  encryptedCredentials?: string | null;
+  scopes?: string[];
+  syncState?: Record<string, unknown>;
+  lastSyncAt?: Date | null;
+  lastError?: string | null;
+}
+
+export interface UpsertCalendarConnectionInput {
+  provider: CalendarConnectionRow["provider"];
+  status?: CalendarConnectionRow["status"];
+  accountEmail?: string | null;
+  encryptedCredentials?: string | null;
+  scopes?: string[];
+  settings?: Record<string, unknown>;
+  lastSyncAt?: Date | null;
+  lastError?: string | null;
+}
+
+export interface CreateInboundEmailInput {
+  connectionId?: string | null;
+  provider: InboundEmailRow["provider"];
+  externalId: string;
+  contentHash: string;
+  threadId?: string | null;
+  fromEmail: string;
+  fromName?: string | null;
+  replyTo?: string | null;
+  subject: string;
+  bodyText: string;
+  receivedAt: Date;
+}
+
 export function tenantRepo(db: Database, tenantId: string) {
+  async function deleteContactRow(contact: ContactRow | null): Promise<void> {
+    const conversationRows = contact
+      ? await db
+          .select({ id: conversations.id })
+          .from(conversations)
+          .where(and(eq(conversations.tenantId, tenantId), eq(conversations.contactId, contact.id)))
+      : [];
+    const conversationIds = conversationRows.map((row) => row.id);
+
+    const jobRows = await db
+      .select({ id: jobs.id, payload: jobs.payload })
+      .from(jobs)
+      .where(eq(jobs.tenantId, tenantId));
+    const jobIds = jobRows
+      .filter((row) => {
+        if (conversationIds.includes(String(row.payload.conversationId ?? ""))) return true;
+        const identifiers = [row.payload.to, row.payload.from, row.payload.phone];
+        if (contact?.phone && identifiers.some((value) => value === contact.phone)) return true;
+        if (contact?.email && identifiers.some((value) => value === contact.email)) return true;
+        return false;
+      })
+      .map((row) => row.id);
+    if (jobIds.length > 0) {
+      await db.delete(jobs).where(and(eq(jobs.tenantId, tenantId), inArray(jobs.id, jobIds)));
+    }
+
+    if (!contact) return;
+    if (conversationIds.length > 0) {
+      await db
+        .delete(bookings)
+        .where(and(eq(bookings.tenantId, tenantId), inArray(bookings.conversationId, conversationIds)));
+      await db
+        .delete(messages)
+        .where(and(eq(messages.tenantId, tenantId), inArray(messages.conversationId, conversationIds)));
+      await db
+        .delete(conversations)
+        .where(and(eq(conversations.tenantId, tenantId), inArray(conversations.id, conversationIds)));
+    }
+    await db
+      .delete(consentEvents)
+      .where(and(eq(consentEvents.tenantId, tenantId), eq(consentEvents.contactId, contact.id)));
+    await db.delete(contacts).where(and(eq(contacts.tenantId, tenantId), eq(contacts.id, contact.id)));
+  }
+
   return {
     tenantId,
 
@@ -73,7 +162,9 @@ export function tenantRepo(db: Database, tenantId: string) {
       return row ?? null;
     },
 
-    async updateTenant(patch: Partial<Pick<TenantRow, "status" | "ownerMobiles" | "businessName" | "timezone" | "plan">>) {
+    async updateTenant(
+      patch: Partial<Pick<TenantRow, "status" | "ownerMobiles" | "businessName" | "timezone" | "plan" | "connectLinkVersion">>,
+    ) {
       const [row] = await db
         .update(tenants)
         .set({ ...patch, updatedAt: new Date() })
@@ -156,6 +247,15 @@ export function tenantRepo(db: Database, tenantId: string) {
       return row ?? null;
     },
 
+    async findContactByEmail(email: string): Promise<ContactRow | null> {
+      const [row] = await db
+        .select()
+        .from(contacts)
+        .where(and(eq(contacts.tenantId, tenantId), eq(contacts.email, email.trim().toLowerCase())))
+        .limit(1);
+      return row ?? null;
+    },
+
     async getContact(id: string): Promise<ContactRow | null> {
       const [row] = await db
         .select()
@@ -166,48 +266,56 @@ export function tenantRepo(db: Database, tenantId: string) {
     },
 
     async upsertContact(input: {
-      phone: string;
+      phone?: string | null;
+      email?: string | null;
       source?: "missed_call" | "sms" | "form";
       name?: string | null;
     }): Promise<ContactRow> {
-      const [existing] = await db
-        .select()
-        .from(contacts)
-        .where(and(eq(contacts.tenantId, tenantId), eq(contacts.phone, input.phone)))
-        .limit(1);
+      const phone = input.phone?.trim() || null;
+      const email = input.email?.trim().toLowerCase() || null;
+      if (!phone && !email) throw new Error("contact requires a phone or email");
+
+      const condition = phone
+        ? and(eq(contacts.tenantId, tenantId), eq(contacts.phone, phone))
+        : and(eq(contacts.tenantId, tenantId), eq(contacts.email, email as string));
+      const [existing] = await db.select().from(contacts).where(condition).limit(1);
       if (existing) {
-        if (input.name && input.name !== existing.name) {
+        const patch: Partial<typeof contacts.$inferInsert> = {};
+        if (input.name && input.name !== existing.name) patch.name = input.name;
+        if (email && !existing.email) patch.email = email;
+        if (phone && !existing.phone) patch.phone = phone;
+        if (Object.keys(patch).length > 0) {
           const [updated] = await db
             .update(contacts)
-            .set({ name: input.name })
+            .set(patch)
             .where(and(eq(contacts.tenantId, tenantId), eq(contacts.id, existing.id)))
             .returning();
           return updated ?? existing;
         }
         return existing;
       }
-      await db
+      const [created] = await db
         .insert(contacts)
         .values({
           tenantId,
-          phone: input.phone,
+          phone,
+          email,
           source: input.source ?? "sms",
           name: input.name ?? null,
         })
-        .onConflictDoNothing();
-      const [created] = await db
-        .select()
-        .from(contacts)
-        .where(and(eq(contacts.tenantId, tenantId), eq(contacts.phone, input.phone)))
-        .limit(1);
-      if (!created) throw new Error("failed to create contact");
-      return created;
+        .onConflictDoNothing()
+        .returning();
+      if (created) return created;
+      const [fallback] = await db.select().from(contacts).where(condition).limit(1);
+      if (!fallback) throw new Error("failed to create contact");
+      return fallback;
     },
 
     async updateContact(
       id: string,
       patch: {
         name?: string | null;
+        email?: string | null;
         optedOut?: boolean;
         optedOutAt?: Date | null;
       },
@@ -231,7 +339,12 @@ export function tenantRepo(db: Database, tenantId: string) {
 
     async getOrCreateConversation(
       contactId: string,
-      options: { status?: "active" | "handoff" | "booked" | "closed"; currentAgent?: string | null } = {},
+      options: {
+        status?: "active" | "handoff" | "booked" | "closed";
+        currentAgent?: string | null;
+        channel?: "sms" | "email";
+        source?: "missed_call" | "sms" | "form" | "email" | null;
+      } = {},
     ): Promise<ConversationRow> {
       const status = options.status ?? "active";
       const [existing] = await db
@@ -242,6 +355,7 @@ export function tenantRepo(db: Database, tenantId: string) {
             eq(conversations.tenantId, tenantId),
             eq(conversations.contactId, contactId),
             eq(conversations.status, status),
+            ...(options.channel ? [eq(conversations.channel, options.channel)] : []),
           ),
         )
         .orderBy(desc(conversations.createdAt))
@@ -253,6 +367,8 @@ export function tenantRepo(db: Database, tenantId: string) {
           tenantId,
           contactId,
           status,
+          channel: options.channel ?? "sms",
+          source: options.source ?? null,
           currentAgent: options.currentAgent ?? "intake",
           fields: {},
         })
@@ -415,6 +531,270 @@ export function tenantRepo(db: Database, tenantId: string) {
         .orderBy(desc(bookings.createdAt));
     },
 
+    async listEmailConnections(): Promise<EmailConnectionRow[]> {
+      return db
+        .select()
+        .from(emailConnections)
+        .where(eq(emailConnections.tenantId, tenantId))
+        .orderBy(asc(emailConnections.provider));
+    },
+
+    async getEmailConnection(id: string): Promise<EmailConnectionRow | null> {
+      const [row] = await db
+        .select()
+        .from(emailConnections)
+        .where(and(eq(emailConnections.tenantId, tenantId), eq(emailConnections.id, id)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async getEmailConnectionByProvider(provider: EmailConnectionRow["provider"]): Promise<EmailConnectionRow | null> {
+      const [row] = await db
+        .select()
+        .from(emailConnections)
+        .where(and(eq(emailConnections.tenantId, tenantId), eq(emailConnections.provider, provider)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async upsertEmailConnection(input: UpsertEmailConnectionInput): Promise<EmailConnectionRow> {
+      const [row] = await db
+        .insert(emailConnections)
+        .values({
+          tenantId,
+          provider: input.provider,
+          status: input.status ?? "pending",
+          accountEmail: input.accountEmail ?? null,
+          inboundAddress: input.inboundAddress ?? null,
+          encryptedCredentials: input.encryptedCredentials ?? null,
+          scopes: input.scopes ?? [],
+          syncState: input.syncState ?? {},
+          lastSyncAt: input.lastSyncAt ?? null,
+          lastError: input.lastError ?? null,
+        })
+        .onConflictDoUpdate({
+          target: [emailConnections.tenantId, emailConnections.provider],
+          set: {
+            status: input.status ?? "pending",
+            accountEmail: input.accountEmail ?? null,
+            ...(input.inboundAddress === undefined ? {} : { inboundAddress: input.inboundAddress }),
+            encryptedCredentials: input.encryptedCredentials ?? null,
+            scopes: input.scopes ?? [],
+            syncState: input.syncState ?? {},
+            lastSyncAt: input.lastSyncAt ?? null,
+            lastError: input.lastError ?? null,
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+      if (!row) throw new Error("failed to save email connection");
+      return row;
+    },
+
+    async updateEmailConnection(
+      id: string,
+      patch: Partial<UpsertEmailConnectionInput>,
+    ): Promise<EmailConnectionRow | null> {
+      const [row] = await db
+        .update(emailConnections)
+        .set({
+          ...(patch.status === undefined ? {} : { status: patch.status }),
+          ...(patch.accountEmail === undefined ? {} : { accountEmail: patch.accountEmail }),
+          ...(patch.inboundAddress === undefined ? {} : { inboundAddress: patch.inboundAddress }),
+          ...(patch.encryptedCredentials === undefined ? {} : { encryptedCredentials: patch.encryptedCredentials }),
+          ...(patch.scopes === undefined ? {} : { scopes: patch.scopes }),
+          ...(patch.syncState === undefined ? {} : { syncState: patch.syncState }),
+          ...(patch.lastSyncAt === undefined ? {} : { lastSyncAt: patch.lastSyncAt }),
+          ...(patch.lastError === undefined ? {} : { lastError: patch.lastError }),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(emailConnections.tenantId, tenantId), eq(emailConnections.id, id)))
+        .returning();
+      return row ?? null;
+    },
+
+    async listCalendarConnections(): Promise<CalendarConnectionRow[]> {
+      return db
+        .select()
+        .from(calendarConnections)
+        .where(eq(calendarConnections.tenantId, tenantId))
+        .orderBy(asc(calendarConnections.provider));
+    },
+
+    async getCalendarConnection(id: string): Promise<CalendarConnectionRow | null> {
+      const [row] = await db
+        .select()
+        .from(calendarConnections)
+        .where(and(eq(calendarConnections.tenantId, tenantId), eq(calendarConnections.id, id)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async getCalendarConnectionByProvider(provider: CalendarConnectionRow["provider"]): Promise<CalendarConnectionRow | null> {
+      const [row] = await db
+        .select()
+        .from(calendarConnections)
+        .where(and(eq(calendarConnections.tenantId, tenantId), eq(calendarConnections.provider, provider)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async upsertCalendarConnection(input: UpsertCalendarConnectionInput): Promise<CalendarConnectionRow> {
+      const [row] = await db
+        .insert(calendarConnections)
+        .values({
+          tenantId,
+          provider: input.provider,
+          status: input.status ?? "pending",
+          accountEmail: input.accountEmail ?? null,
+          encryptedCredentials: input.encryptedCredentials ?? null,
+          scopes: input.scopes ?? [],
+          settings: input.settings ?? {},
+          lastSyncAt: input.lastSyncAt ?? null,
+          lastError: input.lastError ?? null,
+        })
+        .onConflictDoUpdate({
+          target: [calendarConnections.tenantId, calendarConnections.provider],
+          set: {
+            status: input.status ?? "pending",
+            accountEmail: input.accountEmail ?? null,
+            encryptedCredentials: input.encryptedCredentials ?? null,
+            scopes: input.scopes ?? [],
+            settings: input.settings ?? {},
+            lastSyncAt: input.lastSyncAt ?? null,
+            lastError: input.lastError ?? null,
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+      if (!row) throw new Error("failed to save calendar connection");
+      return row;
+    },
+
+    async updateCalendarConnection(
+      id: string,
+      patch: Partial<UpsertCalendarConnectionInput>,
+    ): Promise<CalendarConnectionRow | null> {
+      const [row] = await db
+        .update(calendarConnections)
+        .set({
+          ...(patch.status === undefined ? {} : { status: patch.status }),
+          ...(patch.accountEmail === undefined ? {} : { accountEmail: patch.accountEmail }),
+          ...(patch.encryptedCredentials === undefined ? {} : { encryptedCredentials: patch.encryptedCredentials }),
+          ...(patch.scopes === undefined ? {} : { scopes: patch.scopes }),
+          ...(patch.settings === undefined ? {} : { settings: patch.settings }),
+          ...(patch.lastSyncAt === undefined ? {} : { lastSyncAt: patch.lastSyncAt }),
+          ...(patch.lastError === undefined ? {} : { lastError: patch.lastError }),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(calendarConnections.tenantId, tenantId), eq(calendarConnections.id, id)))
+        .returning();
+      return row ?? null;
+    },
+
+    async insertInboundEmail(
+      input: CreateInboundEmailInput,
+    ): Promise<{ row: InboundEmailRow; duplicate: boolean }> {
+      const [created] = await db
+        .insert(inboundEmails)
+        .values({
+          tenantId,
+          connectionId: input.connectionId ?? null,
+          provider: input.provider,
+          externalId: input.externalId.slice(0, 500),
+          contentHash: input.contentHash,
+          threadId: input.threadId ?? null,
+          fromEmail: input.fromEmail,
+          fromName: input.fromName ?? null,
+          replyTo: input.replyTo ?? null,
+          subject: input.subject.slice(0, 500),
+          bodyText: input.bodyText.slice(0, 20_000),
+          receivedAt: input.receivedAt,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (created) return { row: created, duplicate: false };
+      const [existing] = await db
+        .select()
+        .from(inboundEmails)
+        .where(
+          and(
+            eq(inboundEmails.tenantId, tenantId),
+            sql`(${inboundEmails.contentHash} = ${input.contentHash} OR (${inboundEmails.provider} = ${input.provider} AND ${inboundEmails.externalId} = ${input.externalId.slice(0, 500)}))`,
+          ),
+        )
+        .orderBy(desc(inboundEmails.createdAt))
+        .limit(1);
+      if (!existing) throw new Error("failed to store inbound email");
+      return { row: existing, duplicate: true };
+    },
+
+    async getInboundEmail(id: string): Promise<InboundEmailRow | null> {
+      const [row] = await db
+        .select()
+        .from(inboundEmails)
+        .where(and(eq(inboundEmails.tenantId, tenantId), eq(inboundEmails.id, id)))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async listInboundEmails(limit = 100): Promise<InboundEmailRow[]> {
+      return db
+        .select()
+        .from(inboundEmails)
+        .where(eq(inboundEmails.tenantId, tenantId))
+        .orderBy(desc(inboundEmails.receivedAt))
+        .limit(limit);
+    },
+
+    async updateInboundEmail(
+      id: string,
+      patch: {
+        bucket?: string | null;
+        securityFlag?: boolean;
+        extracted?: Record<string, unknown>;
+        conversationId?: string | null;
+        status?: InboundEmailRow["status"];
+        reason?: string | null;
+      },
+    ): Promise<InboundEmailRow | null> {
+      const [row] = await db
+        .update(inboundEmails)
+        .set({
+          ...(patch.bucket === undefined ? {} : { bucket: patch.bucket }),
+          ...(patch.securityFlag === undefined ? {} : { securityFlag: patch.securityFlag }),
+          ...(patch.extracted === undefined ? {} : { extracted: patch.extracted }),
+          ...(patch.conversationId === undefined ? {} : { conversationId: patch.conversationId }),
+          ...(patch.status === undefined ? {} : { status: patch.status }),
+          ...(patch.reason === undefined ? {} : { reason: patch.reason }),
+        })
+        .where(and(eq(inboundEmails.tenantId, tenantId), eq(inboundEmails.id, id)))
+        .returning();
+      return row ?? null;
+    },
+
+    async findInboundEmailByThread(threadId: string, excludeId?: string): Promise<InboundEmailRow | null> {
+      const conditions = [eq(inboundEmails.tenantId, tenantId), eq(inboundEmails.threadId, threadId)];
+      if (excludeId) conditions.push(sql`${inboundEmails.id} <> ${excludeId}`);
+      const [row] = await db
+        .select()
+        .from(inboundEmails)
+        .where(and(...conditions))
+        .orderBy(desc(inboundEmails.receivedAt))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async getLatestConversationForContact(contactId: string): Promise<ConversationRow | null> {
+      const [row] = await db
+        .select()
+        .from(conversations)
+        .where(and(eq(conversations.tenantId, tenantId), eq(conversations.contactId, contactId)))
+        .orderBy(desc(conversations.createdAt))
+        .limit(1);
+      return row ?? null;
+    },
+
     async logEvent(level: "info" | "warn" | "error", type: string, message: string, data?: unknown) {
       await db.insert(eventLogs).values({ tenantId, level, type, message, data: data ?? null });
     },
@@ -497,47 +877,16 @@ export function tenantRepo(db: Database, tenantId: string) {
         .from(contacts)
         .where(and(eq(contacts.tenantId, tenantId), eq(contacts.phone, phone)))
         .limit(1);
+      await deleteContactRow(contact ?? null);
+    },
 
-      const conversationRows = contact
-        ? await db
-            .select({ id: conversations.id })
-            .from(conversations)
-            .where(and(eq(conversations.tenantId, tenantId), eq(conversations.contactId, contact.id)))
-        : [];
-      const conversationIds = conversationRows.map((row) => row.id);
-
-      const jobRows = await db
-        .select({ id: jobs.id, payload: jobs.payload })
-        .from(jobs)
-        .where(eq(jobs.tenantId, tenantId));
-      const jobIds = jobRows
-        .filter((row) => {
-          if (conversationIds.includes(String(row.payload.conversationId ?? ""))) return true;
-          return [row.payload.to, row.payload.from, row.payload.phone].some(
-            (value) => typeof value === "string" && value === phone,
-          );
-        })
-        .map((row) => row.id);
-      if (jobIds.length > 0) {
-        await db.delete(jobs).where(and(eq(jobs.tenantId, tenantId), inArray(jobs.id, jobIds)));
-      }
-
-      if (!contact) return;
-      if (conversationIds.length > 0) {
-        await db
-          .delete(bookings)
-          .where(and(eq(bookings.tenantId, tenantId), inArray(bookings.conversationId, conversationIds)));
-        await db
-          .delete(messages)
-          .where(and(eq(messages.tenantId, tenantId), inArray(messages.conversationId, conversationIds)));
-        await db
-          .delete(conversations)
-          .where(and(eq(conversations.tenantId, tenantId), inArray(conversations.id, conversationIds)));
-      }
-      await db
-        .delete(consentEvents)
-        .where(and(eq(consentEvents.tenantId, tenantId), eq(consentEvents.contactId, contact.id)));
-      await db.delete(contacts).where(and(eq(contacts.tenantId, tenantId), eq(contacts.id, contact.id)));
+    async deleteContactByEmail(email: string): Promise<void> {
+      const [contact] = await db
+        .select()
+        .from(contacts)
+        .where(and(eq(contacts.tenantId, tenantId), eq(contacts.email, email.trim().toLowerCase())))
+        .limit(1);
+      await deleteContactRow(contact ?? null);
     },
 
     async clearRateLimitBuckets(): Promise<void> {
@@ -559,3 +908,20 @@ export function tenantRepo(db: Database, tenantId: string) {
 }
 
 export type TenantRepo = ReturnType<typeof tenantRepo>;
+
+export async function resolveEmailConnectionByInboundAddress(db: Database, address: string) {
+  const normalized = address.trim().toLowerCase();
+  if (!normalized) return null;
+  const [row] = await db
+    .select({ connection: emailConnections, tenant: tenants })
+    .from(emailConnections)
+    .innerJoin(tenants, eq(tenants.id, emailConnections.tenantId))
+    .where(eq(emailConnections.inboundAddress, normalized))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function findTenantBySlug(db: Database, slug: string): Promise<TenantRow | null> {
+  const [row] = await db.select().from(tenants).where(eq(tenants.slug, slug)).limit(1);
+  return row ?? null;
+}
