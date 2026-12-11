@@ -84,7 +84,7 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
     emergencyMessage:
       "This sounds like an electrical emergency. Please stay clear of the area and call 911 if there is fire, smoke, or danger. The owner has been alerted and will call you shortly.",
     handoffKeywords: sharedHandoff,
-    defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false },
+    defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false, "instant-reply": false },
     priceRanges: {
       outlet: "$150-$350",
       panel: "$1,200-$3,500",
@@ -132,7 +132,7 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
     emergencyMessage:
       "This sounds urgent. Please contact your emergency vet now if your dog is in distress. The owner has been alerted and will call you shortly.",
     handoffKeywords: sharedHandoff,
-    defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false },
+    defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false, "instant-reply": false },
     priceRanges: { "full groom": "$70-$130", bath: "$45-$75", "nail trim": "$15-$30", puppy: "$50-$90" },
   },
   auto_shop: {
@@ -177,7 +177,7 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
     emergencyMessage:
       "This sounds unsafe. Please move to a safe place and call 911 if there is fire or danger. The owner has been alerted and will call you shortly.",
     handoffKeywords: sharedHandoff,
-    defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false },
+    defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false, "instant-reply": false },
     priceRanges: { "oil change": "$60-$120", brakes: "$250-$700", diagnostic: "$100-$180", tires: "$80-$200" },
   },
   contractor: {
@@ -222,7 +222,7 @@ export const nicheTemplates: Record<Niche, NicheTemplate> = {
     emergencyMessage:
       "This sounds like an emergency. Please leave the area and call 911 if anyone is in danger. The owner has been alerted and will call you shortly.",
     handoffKeywords: sharedHandoff,
-    defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false },
+    defaultAgents: { intake: true, qualify: true, booking: true, "follow-up": false, "estimate-recovery": false, "instant-reply": false },
     priceRanges: { kitchen: "$15,000-$60,000", bathroom: "$8,000-$30,000", deck: "$6,000-$20,000" },
   },
 };

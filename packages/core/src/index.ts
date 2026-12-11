@@ -6,4 +6,6 @@ export * from "./time.js";
 export * from "./opt-out.js";
 export * from "./guardrails.js";
 export * from "./owner-commands.js";
-export * from "./lead.js";export * from "./niches/index.js";
+export * from "./lead.js";
+export * from "./instant-reply-summary.js";
+export * from "./niches/index.js";

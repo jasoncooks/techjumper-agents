@@ -21,6 +21,7 @@ import { getAgent } from "@tj/registry";
 import type { JobRow } from "@tj/queue";
 import { loadConfig, mergeSettings, tenantIdentity, conversationView, contactView, isOwnerNumber } from "./common.js";
 import { handleOwnerCommand } from "./owner-commands.js";
+import { handleInstantReplySms } from "../instant-reply/booking.js";
 import { enqueueSend, sendOwnerAlert } from "./send.js";
 import type { ServerDeps } from "./types.js";
 
@@ -192,7 +193,7 @@ async function handleEmergency(
   const template = getNicheTemplate(config.niche);
   await enqueueSend(deps, {
     tenantId: tenant.id,
-    to: contact.phone,
+    to: contact.phone ?? "",
     body: template.emergencyMessage,
     conversationId: conversation.id,
     kind: "lead",
@@ -361,7 +362,7 @@ async function runConversationAgent(
   if (result.reply) {
     await enqueueSend(deps, {
       tenantId: tenant.id,
-      to: contact.phone,
+      to: contact.phone ?? "",
       body: result.reply,
       conversationId: conversation.id,
       kind: "lead",
@@ -391,7 +392,7 @@ async function handleOptOut(
   await repo.addConsent("opt_out", contact.id, normalizeKeyword(body));
   await enqueueSend(deps, {
     tenantId: tenant.id,
-    to: contact.phone,
+    to: contact.phone ?? "",
     body: `You're unsubscribed from ${tenant.businessName}. Reply START to resubscribe.`,
     conversationId: conversation.id,
     kind: "lead",
@@ -414,7 +415,7 @@ async function handleHelp(
   const services = config.services.slice(0, 2).join(" and ");
   await enqueueSend(deps, {
     tenantId: tenant.id,
-    to: contact.phone,
+    to: contact.phone ?? "",
     body: `${tenant.businessName}: This is an automated assistant. ${services ? `We help with ${services}. ` : ""}A human can jump in. Reply STOP to opt out.`,
     conversationId: conversation.id,
     kind: "lead",
@@ -461,7 +462,7 @@ async function handleInbound(
       await repo.addConsent("opt_in", contact.id, normalizeKeyword(body));
       await enqueueSend(deps, {
         tenantId: tenant.id,
-        to: contact.phone,
+        to: contact.phone ?? "",
         body: `You're resubscribed to ${tenant.businessName}. Reply STOP to opt out.`,
         conversationId: conversation.id,
         kind: "lead",
@@ -482,7 +483,7 @@ async function handleInbound(
     await repo.addConsent("opt_in", contact.id, keyword);
     await enqueueSend(deps, {
       tenantId: tenant.id,
-      to: contact.phone,
+      to: contact.phone ?? "",
       body: `You're already subscribed to ${tenant.businessName}. Reply STOP to opt out.`,
       conversationId: conversation.id,
       kind: "lead",
@@ -511,6 +512,11 @@ async function handleInbound(
     await sendOwnerAlert(deps, tenant, truncate(`[Lead ${contact.phone}]: ${body}`), {
       idempotencyKey: `relay:${payload.messageId ?? conversation.id}`,
     });
+    return;
+  }
+
+  if (conversation.currentAgent === "instant-reply") {
+    await handleInstantReplySms(deps, tenant, repo, conversation, contact, body, now);
     return;
   }
 

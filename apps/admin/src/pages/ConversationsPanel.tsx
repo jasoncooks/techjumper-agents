@@ -14,7 +14,11 @@ import {
   humanize,
 } from "../ui";
 import { ChatThread, type ThreadMessage } from "../components/ChatThread";
-import { conversationStatusChips } from "../statusChips";
+import {
+  conversationChannelChip,
+  conversationSourceChip,
+  conversationStatusChips,
+} from "../statusChips";
 
 function ChatIcon() {
   return (
@@ -90,7 +94,12 @@ export function ConversationsPanel({ tenantId }: { tenantId: string }) {
     );
   }
 
-  const messages: ThreadMessage[] = (detail?.messages ?? []).map((message) => ({
+  const rawMessages = detail?.messages ?? [];
+  // The original form email is shown as a quoted intro, so skip the stored lead copy of it.
+  const formCopyId = detail?.formEmail
+    ? rawMessages.find((message) => message.sender === "lead" && message.body.startsWith("[Form]"))?.id
+    : undefined;
+  const messages: ThreadMessage[] = rawMessages.filter((message) => message.id !== formCopyId).map((message) => ({
     id: message.id,
     sender: message.sender,
     direction: message.direction,
@@ -98,6 +107,8 @@ export function ConversationsPanel({ tenantId }: { tenantId: string }) {
     at: message.createdAt,
     agentId: message.agentId,
   }));
+  const detailChannelChip = detail ? conversationChannelChip(detail.conversation.channel) : null;
+  const detailSourceChip = detail ? conversationSourceChip(detail.conversation.source) : null;
 
   return (
     <div className="space-y-4">
@@ -121,6 +132,7 @@ export function ConversationsPanel({ tenantId }: { tenantId: string }) {
                 {items.map((item) => {
                   const selected = selectedId === item.id;
                   const showPhone = Boolean(item.name && item.phone !== item.name);
+                  const sourceChip = conversationSourceChip(item.source);
                   return (
                     <li key={item.id}>
                       <button
@@ -139,6 +151,10 @@ export function ConversationsPanel({ tenantId }: { tenantId: string }) {
                             {item.name ?? item.phone}
                           </span>
                           <span className="flex flex-wrap justify-end gap-1">
+                            <Badge tone={conversationChannelChip(item.channel).tone}>
+                              {conversationChannelChip(item.channel).label}
+                            </Badge>
+                            {sourceChip ? <Badge tone={sourceChip.tone}>{sourceChip.label}</Badge> : null}
                             {conversationStatusChips(item.status, item.bookingStatus).map((chip) => (
                               <Badge key={chip.label} tone={chip.tone}>
                                 {chip.label}
@@ -194,6 +210,8 @@ export function ConversationsPanel({ tenantId }: { tenantId: string }) {
                     <span className="text-sm font-semibold text-slate-900">
                       {detail.contact?.name ?? detail.contact?.phone ?? "Lead"}
                     </span>
+                    <Badge tone={detailChannelChip?.tone ?? "stub"}>{detailChannelChip?.label ?? "SMS"}</Badge>
+                    {detailSourceChip ? <Badge tone={detailSourceChip.tone}>{detailSourceChip.label}</Badge> : null}
                     {conversationStatusChips(detail.conversation.status, detail.booking?.status).map((chip) => (
                       <Badge key={chip.label} tone={chip.tone}>
                         {chip.label}
@@ -220,6 +238,26 @@ export function ConversationsPanel({ tenantId }: { tenantId: string }) {
 
                 <ChatThread
                   messages={messages}
+                  intro={
+                    detail.formEmail ? (
+                      <div className="mb-5 rounded-md border border-gray-200 bg-white px-3 py-2">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                            Original form email
+                          </span>
+                          <span className="text-[11px] text-slate-400">{formatDate(detail.formEmail.receivedAt)}</span>
+                        </div>
+                        <p className="mt-1 truncate text-xs font-medium text-slate-700">{detail.formEmail.subject}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {detail.formEmail.fromName ?? detail.formEmail.fromEmail}
+                          {detail.formEmail.fromName ? ` <${detail.formEmail.fromEmail}>` : ""}
+                        </p>
+                        <pre className="mt-2 max-h-28 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-gray-200 pl-2 font-sans text-xs leading-relaxed text-slate-600">
+                          {detail.formEmail.bodyText}
+                        </pre>
+                      </div>
+                    ) : null
+                  }
                   empty={<EmptyState title="No messages yet" icon={<ChatIcon />} className="h-full" />}
                 />
               </>

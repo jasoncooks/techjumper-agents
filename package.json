@@ -8,7 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "if [ -d apps/admin ]; then pnpm --filter @tj/admin build; fi && esbuild apps/server/src/index.ts --bundle --platform=node --format=esm --target=node24 --packages=external --alias:@tj/core=./packages/core/src/index.ts --alias:@tj/db=./packages/db/src/index.ts --alias:@tj/inference=./packages/inference/src/index.ts --alias:@tj/messaging=./packages/messaging/src/index.ts --alias:@tj/queue=./packages/queue/src/index.ts --alias:@tj/registry=./packages/registry/src/index.ts --alias:@tj/agent-intake=./agents/intake/src/index.ts --alias:@tj/agent-qualify=./agents/qualify/src/index.ts --alias:@tj/agent-booking=./agents/booking/src/index.ts --alias:@tj/agent-follow-up=./agents/follow-up/src/index.ts --alias:@tj/agent-estimate-recovery=./agents/estimate-recovery/src/index.ts --outfile=apps/server/dist/index.js",
+    "build": "if [ -d apps/admin ]; then pnpm --filter @tj/admin build; fi && esbuild apps/server/src/index.ts --bundle --platform=node --format=esm --target=node24 --packages=external --alias:@tj/core=./packages/core/src/index.ts --alias:@tj/db=./packages/db/src/index.ts --alias:@tj/inference=./packages/inference/src/index.ts --alias:@tj/messaging=./packages/messaging/src/index.ts --alias:@tj/queue=./packages/queue/src/index.ts --alias:@tj/registry=./packages/registry/src/index.ts --alias:@tj/agent-intake=./agents/intake/src/index.ts --alias:@tj/agent-qualify=./agents/qualify/src/index.ts --alias:@tj/agent-booking=./agents/booking/src/index.ts --alias:@tj/agent-follow-up=./agents/follow-up/src/index.ts --alias:@tj/agent-estimate-recovery=./agents/estimate-recovery/src/index.ts --alias:@tj/agent-instant-reply=./agents/instant-reply/src/index.ts --alias:@tj/connectors=./packages/connectors/src/index.ts --outfile=apps/server/dist/index.js",
     "start": "node apps/server/dist/index.js",
     "dev": "if [ -d apps/admin ]; then pnpm --filter @tj/admin dev & fi; tsx watch apps/server/src/index.ts",
     "db:generate": "pnpm --filter @tj/db db:generate",
@@ -16,7 +16,8 @@
     "db:seed": "tsx packages/db/src/seed.ts",
     "test": "tsx --test --test-concurrency=1 $(find packages agents apps -name '*.test.ts' -not -path '*/node_modules/*')",
     "typecheck": "tsc --noEmit",
-    "simulate": "tsx apps/server/src/simulate.ts"
+    "simulate": "tsx apps/server/src/simulate.ts",
+    "simulate:instant-reply": "tsx apps/server/src/simulate-instant-reply.ts"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",

@@ -18,14 +18,16 @@ import {
 import { AgentsPanel } from "./AgentsPanel";
 import { ConfigForm } from "./ConfigForm";
 import { ConversationsPanel } from "./ConversationsPanel";
+import { InstantReplyPanel } from "./InstantReplyPanel";
 import { OwnerTextsPanel } from "./OwnerTextsPanel";
 
-type Tab = "overview" | "config" | "agents" | "conversations" | "owner";
+type Tab = "overview" | "config" | "agents" | "instant-reply" | "conversations" | "owner";
 
 const tabs: Array<{ id: Tab; label: string }> = [
   { id: "overview", label: "Overview" },
   { id: "config", label: "Config" },
   { id: "agents", label: "Agents" },
+  { id: "instant-reply", label: "Instant Reply" },
   { id: "conversations", label: "Conversations" },
   { id: "owner", label: "Owner texts" },
 ];
@@ -308,6 +310,25 @@ export function TenantDetailPage({ tenantId }: { tenantId: string }) {
         ) : null}
 
         {tab === "conversations" ? <ConversationsPanel tenantId={tenant.id} /> : null}
+
+        {tab === "instant-reply" ? (
+          <InstantReplyPanel
+            tenantId={tenant.id}
+            agent={detail.agents.find((agent) => agent.id === "instant-reply")}
+            onUpdated={(agentId, enabled) =>
+              setDetail((current) =>
+                current
+                  ? {
+                      ...current,
+                      agents: current.agents.map((agent) =>
+                        agent.id === agentId ? { ...agent, enabled } : agent,
+                      ),
+                    }
+                  : current,
+              )
+            }
+          />
+        ) : null}
 
         {tab === "owner" ? <OwnerTextsPanel tenantId={tenant.id} /> : null}
       </div>

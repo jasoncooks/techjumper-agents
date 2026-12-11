@@ -43,6 +43,8 @@ export interface ConversationView {
   tenantId: string;
   contactId: string;
   status: ConversationStatus;
+  channel?: "sms" | "email";
+  source?: "missed_call" | "sms" | "form" | "email" | null;
   currentAgent: string | null;
   fields: LeadFields;
   ownerTakeover: boolean;
@@ -62,7 +64,8 @@ export interface MessageView {
 export interface ContactView {
   id: string;
   tenantId: string;
-  phone: string;
+  phone: string | null;
+  email?: string | null;
   name: string | null;
   optedOut: boolean;
   optedOutAt: Date | null;

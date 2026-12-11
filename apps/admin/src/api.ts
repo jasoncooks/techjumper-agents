@@ -1,8 +1,12 @@
 import type {
   AgentCatalogEntry,
+  ConnectionsResponse,
   ConversationDetail,
   ConversationSummary,
   EventsResponse,
+  InboundEmailSample,
+  InboundEmailSimulationResult,
+  InstantReplySummary,
   OwnerMessage,
   SimulationResult,
   TenantConfig,
@@ -134,5 +138,42 @@ export const api = {
     owner?: boolean;
   }): Promise<SimulationResult> {
     return request("/simulate", { method: "POST", body: JSON.stringify(input) });
+  },
+
+  getConnections(id: string): Promise<ConnectionsResponse> {
+    return request(`/tenant/${id}/connections`);
+  },
+
+  disconnectConnection(
+    id: string,
+    kind: "email" | "calendar",
+    provider: string,
+  ): Promise<unknown> {
+    return request(`/tenant/${id}/connections/${kind}/${encodeURIComponent(provider)}/disconnect`, {
+      method: "POST",
+    });
+  },
+
+  getInstantReplySummary(id: string): Promise<InstantReplySummary> {
+    return request(`/tenant/${id}/instant-reply/summary`);
+  },
+
+  createConnectLink(id: string): Promise<{ url: string; expiresAt: string }> {
+    return request(`/tenant/${id}/connect-link`, { method: "POST" });
+  },
+
+  sendConnectLink(id: string): Promise<{ sent: boolean; url: string; expiresAt: string }> {
+    return request(`/tenant/${id}/connect-link/send`, { method: "POST" });
+  },
+
+  simulateInboundEmail(input: {
+    tenantSlug: string;
+    sample: InboundEmailSample;
+    from?: string;
+    fromName?: string;
+    subject?: string;
+    body?: string;
+  }): Promise<InboundEmailSimulationResult> {
+    return request("/simulate/inbound-email", { method: "POST", body: JSON.stringify(input) });
   },
 };

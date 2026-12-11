@@ -34,6 +34,23 @@ export const envSchema = z.object({
   TWILIO_AUTH_TOKEN: optionalString,
   STRIPE_SECRET_KEY: optionalString,
   STRIPE_WEBHOOK_SECRET: optionalString,
+  CONNECTORS_MODE: z.enum(["auto", "mock", "live"]).default("mock"),
+  CREDENTIALS_ENCRYPTION_KEY: optionalString,
+  CONNECT_LINK_SECRET: optionalString,
+  CONNECT_LINK_TTL_HOURS: z.coerce.number().int().positive().default(168),
+  EMAIL_POLL_INTERVAL_SECONDS: z.coerce.number().int().positive().default(60),
+  GOOGLE_OAUTH_CLIENT_ID: optionalString,
+  GOOGLE_OAUTH_CLIENT_SECRET: optionalString,
+  MICROSOFT_OAUTH_CLIENT_ID: optionalString,
+  MICROSOFT_OAUTH_CLIENT_SECRET: optionalString,
+  MICROSOFT_OAUTH_TENANT: z.string().default("common"),
+  ZOHO_OAUTH_CLIENT_ID: optionalString,
+  ZOHO_OAUTH_CLIENT_SECRET: optionalString,
+  ZOHO_ACCOUNTS_DOMAIN: z.string().default("accounts.zoho.com"),
+  INBOUND_EMAIL_DOMAIN: z.string().default("inbound.example.com"),
+  INBOUND_EMAIL_PROVIDER: z.string().default("auto"),
+  INBOUND_EMAIL_WEBHOOK_SECRET: optionalString,
+  CALENDLY_API_BASE: z.string().default("https://api.calendly.com"),
 });
 
 export type Env = z.infer<typeof envSchema>;
