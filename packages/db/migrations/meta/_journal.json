@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796913688444,
+      "tag": "0000_smiling_hemingway",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796915815819,
+      "tag": "0001_mighty_captain_america",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796929859563,
+      "tag": "0002_stale_quasar",
+      "breakpoints": true
+    }
+  ]
+}
